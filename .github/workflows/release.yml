@@ -1,0 +1,76 @@
+name: Build & Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run typecheck
+        run: npm run typecheck
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build extension
+        run: npm run build
+
+      - name: Package dist archive
+        id: package
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TAG="v${VERSION}-${SHORT_SHA}"
+          ZIP_NAME="better-twitch-player-${TAG}.zip"
+
+          (cd dist && zip -r "../${ZIP_NAME}" .)
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.zip_name }}
+          path: ${{ steps.package.outputs.zip_name }}
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.package.outputs.tag }}
+          ZIP_NAME: ${{ steps.package.outputs.zip_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP_NAME" --clobber
+          else
+            COMMIT_MSG=$(git log -1 --pretty=%s)
+            gh release create "$TAG" "$ZIP_NAME" \
+              --title "Better Twitch Player ${TAG}" \
+              --notes "Build automatica dal commit \`${GITHUB_SHA}\` (${COMMIT_MSG}).
+
+          ### Installazione
+          1. Scarica ed estrai \`${ZIP_NAME}\`.
+          2. Apri \`chrome://extensions\` (Chrome) oppure \`opera://extensions\` (Opera GX).
+          3. Attiva la **Modalità sviluppatore** e clicca **Carica estensione non pacchettizzata** selezionando la cartella estratta."
+          fi
