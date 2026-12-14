@@ -1,0 +1,1612 @@
+import Hls, {
+  type ErrorData,
+  type Fragment,
+  type FragmentLoaderContext,
+  type HlsConfig,
+  type Loader,
+  type LoaderCallbacks,
+  type LoaderConfiguration,
+  type LoaderContext,
+  type LoaderResponse,
+  type LoaderStats,
+  type PlaylistLoaderContext,
+} from 'hls.js';
+import {
+  BUFFER_PROFILES,
+  DVR_INIT_PREFIX,
+  DVR_SEGMENT_PREFIX,
+  DVR_VIRTUAL_PLAYLIST_URL,
+  LIVE_EDGE_SNAP_THRESHOLD_MS,
+} from '../shared/constants';
+import type {
+  BackgroundRequest,
+  BackgroundResponse,
+  BufferProfile,
+  LiveStreamInfo,
+  PlaybackMode,
+  PlayerSettings,
+  PlayerStats,
+  QualityLevel,
+  TimelineState,
+  VodStreamInfo,
+} from '../shared/types';
+import type { BackupLivePlaylistResult } from '../background/twitch-api';
+import { hasStitchedAd } from './ad-swap';
+import { DvrRingBuffer, type SegmentEntry } from './dvr-ring-buffer';
+import { buildVirtualPlaylist, parseMediaPlaylistSegments } from './virtual-playlist';
+
+export type EngineEvent =
+  | 'levels'
+  | 'levelSwitched'
+  | 'modeChanged'
+  | 'loading'
+  | 'error'
+  | 'timeline';
+
+export type EngineEventHandler = (payload?: unknown) => void;
+
+export interface ResolveSeekTargetParams {
+  targetEpochMs: number;
+  liveEdgeEpochMs: number;
+  localBufferStartEpochMs: number | null;
+  vodStartEpochMs: number | null;
+  vodAvailable: boolean;
+  enableVodRewind: boolean;
+}
+
+export interface SeekTargetResolution {
+  targetMode: PlaybackMode;
+  clampedEpochMs: number;
+  vodOffsetSeconds: number | null;
+}
+
+/**
+ * Pure routing helper that maps a requested epoch timestamp onto the best
+ * playback source (`live`, `local-dvr`, or `vod-dvr`) within available bounds.
+ */
+export function resolveSeekTarget(params: ResolveSeekTargetParams): SeekTargetResolution {
+  const {
+    targetEpochMs,
+    liveEdgeEpochMs,
+    localBufferStartEpochMs,
+    vodStartEpochMs,
+    vodAvailable,
+    enableVodRewind,
+  } = params;
+
+  if (targetEpochMs >= liveEdgeEpochMs - LIVE_EDGE_SNAP_THRESHOLD_MS) {
+    return {
+      targetMode: 'live',
+      clampedEpochMs: liveEdgeEpochMs,
+      vodOffsetSeconds: null,
+    };
+  }
+
+  if (localBufferStartEpochMs !== null && targetEpochMs >= localBufferStartEpochMs) {
+    return {
+      targetMode: 'local-dvr',
+      clampedEpochMs: targetEpochMs,
+      vodOffsetSeconds: null,
+    };
+  }
+
+  if (vodAvailable && enableVodRewind && vodStartEpochMs !== null) {
+    const clampedEpochMs = Math.max(vodStartEpochMs, targetEpochMs);
+    return {
+      targetMode: 'vod-dvr',
+      clampedEpochMs,
+      vodOffsetSeconds: Math.max(0, (clampedEpochMs - vodStartEpochMs) / 1000),
+    };
+  }
+
+  if (localBufferStartEpochMs !== null) {
+    return {
+      targetMode: 'local-dvr',
+      clampedEpochMs: localBufferStartEpochMs,
+      vodOffsetSeconds: null,
+    };
+  }
+
+  return {
+    targetMode: 'live',
+    clampedEpochMs: liveEdgeEpochMs,
+    vodOffsetSeconds: null,
+  };
+}
+
+export function buildHlsSessionConfig(
+  mode: PlaybackMode,
+  settings: PlayerSettings,
+  startPosition: number
+): Partial<HlsConfig> {
+  const profile = BUFFER_PROFILES[settings.bufferProfile];
+  const isLive = mode === 'live';
+
+  return {
+    enableWorker: true,
+    autoStartLoad: true,
+    startPosition,
+    lowLatencyMode: isLive ? profile.lowLatencyMode : false,
+    liveSyncDurationCount: isLive ? profile.liveSyncDurationCount : 3,
+    liveMaxLatencyDurationCount: isLive
+      ? profile.liveMaxLatencyDurationCount
+      : Infinity,
+    liveDurationInfinity: false,
+    maxBufferLength: profile.maxBufferLength,
+    maxMaxBufferLength: profile.maxMaxBufferLength,
+    backBufferLength: isLive
+      ? profile.backBufferLength
+      : Math.max(profile.backBufferLength, settings.localDvrMinutes * 60),
+    highBufferWatchdogPeriod: profile.highBufferWatchdogPeriod,
+  };
+}
+
+function createSyntheticStats(byteLength: number): LoaderStats {
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return {
+    aborted: false,
+    loaded: byteLength,
+    retry: 0,
+    total: byteLength,
+    chunkCount: 1,
+    bwEstimate: 8_000_000,
+    loading: { start: now, first: now, end: now },
+    parsing: { start: now, end: now },
+    buffering: { start: now, first: now, end: now },
+  };
+}
+
+function cloneToArrayBuffer(data: unknown): ArrayBuffer | null {
+  if (data instanceof ArrayBuffer) {
+    return data.slice(0);
+  }
+  if (ArrayBuffer.isView(data)) {
+    const view = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    const copy = new Uint8Array(view.byteLength);
+    copy.set(view);
+    return copy.buffer;
+  }
+  return null;
+}
+
+function computeVirtualOffsetSeconds(
+  segments: SegmentEntry[],
+  targetEpochMs: number
+): number {
+  let elapsed = 0;
+  for (const seg of segments) {
+    const startMs = seg.programDateTimeMs;
+    const endMs = startMs + seg.duration * 1000;
+    if (targetEpochMs <= startMs) {
+      return elapsed;
+    }
+    if (targetEpochMs < endMs && seg.duration > 0) {
+      return elapsed + (targetEpochMs - startMs) / 1000;
+    }
+    elapsed += seg.duration;
+  }
+  return elapsed;
+}
+
+function computeEpochFromVirtualTime(
+  segments: SegmentEntry[],
+  currentTimeSeconds: number
+): number | null {
+  if (segments.length === 0) {
+    return null;
+  }
+  let elapsed = 0;
+  for (const seg of segments) {
+    if (currentTimeSeconds <= elapsed + seg.duration) {
+      const localOffsetMs = Math.max(0, currentTimeSeconds - elapsed) * 1000;
+      return seg.programDateTimeMs + localOffsetMs;
+    }
+    elapsed += seg.duration;
+  }
+  const last = segments[segments.length - 1];
+  return last.programDateTimeMs + last.duration * 1000;
+}
+
+async function fetchTextWithFallback(url: string): Promise<string> {
+  try {
+    const response = await fetch(url);
+    if (response.ok) {
+      return await response.text();
+    }
+  } catch {
+    // Fall through to background script fetch when CORS blocks direct access.
+  }
+
+  if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+    const req: BackgroundRequest = { type: 'FETCH_TEXT', url };
+    const res = await new Promise<BackgroundResponse<string>>((resolve, reject) => {
+      try {
+        chrome.runtime.sendMessage(req, (reply: BackgroundResponse<string>) => {
+          if (chrome.runtime.lastError) {
+            reject(new Error(chrome.runtime.lastError.message));
+            return;
+          }
+          resolve(reply);
+        });
+      } catch (err) {
+        reject(err);
+      }
+    });
+    if (res?.ok && typeof res.data === 'string') {
+      return res.data;
+    }
+    throw new Error(res && !res.ok ? res.error : 'Background FETCH_TEXT failed');
+  }
+
+  throw new Error(`Failed to fetch playlist: ${url}`);
+}
+
+/**
+ * Hybrid HLS playback engine providing anti-lag buffer profiles, an in-memory
+ * local DVR ring buffer, and seamless fallback to live-to-VOD rewind.
+ */
+export class HlsDvrEngine {
+  private readonly video: HTMLVideoElement;
+  private settings: PlayerSettings;
+  private readonly ringBuffer: DvrRingBuffer;
+  private hls: Hls | null = null;
+  private streamInfo: LiveStreamInfo | null = null;
+  private mode: PlaybackMode = 'live';
+  private desiredLevelIndex = -1;
+  private liveEdgeEpochMs = 0;
+  private hasPlaylistEdge = false;
+  private targetDurationSeconds = 2;
+  private activeMediaPlaylistUrl: string | null = null;
+  private loadedVirtualSegments: SegmentEntry[] = [];
+  private pendingTargetEpochMs: number | null = null;
+  private lastCapturedCc: number | null = null;
+  private lastCapturedSn: number | null = null;
+
+  private adSwapActive = false;
+  private backupVariantUrl: string | null = null;
+  private backupFetchPromise: Promise<BackupLivePlaylistResult | null> | null = null;
+  private authToken?: string;
+  private supportedCodecs?: string;
+
+  private isStandaloneVod = false;
+  private vodDurationSeconds = 0;
+
+  private pollerTimer: ReturnType<typeof setInterval> | null = null;
+  private pollingInFlight = false;
+  private timelineTimer: ReturnType<typeof setInterval> | null = null;
+  private mediaRecoveryTimestamps: number[] = [];
+  private networkRetryCount = 0;
+  private destroyed = false;
+
+  private readonly listeners = new Map<EngineEvent, Set<EngineEventHandler>>();
+  private readonly onVideoPlay = () => this.emitTimeline();
+  private readonly onVideoPause = () => this.emitTimeline();
+  private readonly onVideoTimeUpdate = () => this.emitTimeline();
+  private readonly onVideoSeeked = () => {
+    this.pendingTargetEpochMs = null;
+    this.emitTimeline();
+  };
+  private readonly onVideoRateChange = () => this.emitTimeline();
+  private readonly onVideoWaiting = () => this.emit('loading', true);
+  private readonly onVideoPlaying = () => {
+    this.emit('loading', false);
+    this.emitTimeline();
+  };
+  private readonly onVideoEnded = () => this.handleVideoEnded();
+
+  constructor(video: HTMLVideoElement, settings: PlayerSettings) {
+    this.video = video;
+    this.settings = { ...settings };
+    this.ringBuffer = new DvrRingBuffer(settings.localDvrMinutes);
+
+    this.video.volume = Math.max(0, Math.min(1, settings.volume));
+    this.video.muted = settings.muted;
+
+    this.attachVideoListeners();
+    this.timelineTimer = setInterval(() => {
+      if (!this.destroyed && (this.streamInfo || this.isStandaloneVod)) {
+        this.emitTimeline();
+      }
+    }, 500);
+  }
+
+  /**
+   * Stores optional auth token and codec context used by background ad-swap requests.
+   */
+  setStreamContext(authToken?: string, supportedCodecs?: string): void {
+    this.authToken = authToken;
+    this.supportedCodecs = supportedCodecs;
+  }
+
+  /**
+   * Load a Twitch live stream (with optional VOD metadata) in low-latency live mode.
+   */
+  load(streamInfo: LiveStreamInfo): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    this.stopBackgroundPoller();
+    this.ringBuffer.clear();
+    this.isStandaloneVod = false;
+    this.vodDurationSeconds = 0;
+    this.adSwapActive = false;
+    this.backupVariantUrl = null;
+    this.backupFetchPromise = null;
+    this.streamInfo = streamInfo;
+    this.activeMediaPlaylistUrl = null;
+    this.loadedVirtualSegments = [];
+    this.pendingTargetEpochMs = null;
+    this.lastCapturedCc = null;
+    this.lastCapturedSn = null;
+    this.targetDurationSeconds = 2;
+    this.mediaRecoveryTimestamps = [];
+    this.networkRetryCount = 0;
+
+    const now = Date.now();
+    this.liveEdgeEpochMs = Math.max(streamInfo.streamStartedAtMs || 0, now);
+    this.hasPlaylistEdge = false;
+    this.video.playbackRate = 1;
+
+    this.setMode('live');
+    this.emit('loading', true);
+    this.startHlsSession(streamInfo.liveMasterPlaylistUrl, 'live', -1);
+  }
+
+  /**
+   * Load a standalone Twitch VOD directly in VOD-DVR mode starting at `startSeconds`.
+   */
+  loadVod(vodInfo: VodStreamInfo, startSeconds = 0): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    this.stopBackgroundPoller();
+    this.ringBuffer.clear();
+    this.isStandaloneVod = true;
+    this.vodDurationSeconds = Math.max(0, vodInfo.lengthSeconds);
+    this.streamInfo = null;
+    this.adSwapActive = false;
+    this.backupVariantUrl = null;
+    this.backupFetchPromise = null;
+    this.activeMediaPlaylistUrl = null;
+    this.loadedVirtualSegments = [];
+    this.pendingTargetEpochMs = null;
+    this.lastCapturedCc = null;
+    this.lastCapturedSn = null;
+    this.targetDurationSeconds = 2;
+    this.liveEdgeEpochMs = 0;
+    this.hasPlaylistEdge = false;
+    this.mediaRecoveryTimestamps = [];
+    this.networkRetryCount = 0;
+    this.video.playbackRate = 1;
+
+    this.setMode('vod-dvr');
+    this.emit('loading', true);
+    this.startHlsSession(
+      vodInfo.vodMasterPlaylistUrl,
+      'vod-dvr',
+      Math.max(0, startSeconds)
+    );
+  }
+
+  /**
+   * Return playback to the live edge and stop background playlist polling.
+   */
+  goLive(): void {
+    if (this.destroyed || this.isStandaloneVod || !this.streamInfo) {
+      return;
+    }
+
+    this.stopBackgroundPoller();
+    this.pendingTargetEpochMs = null;
+    this.loadedVirtualSegments = [];
+    this.networkRetryCount = 0;
+    this.video.playbackRate = 1;
+
+    if (this.mode === 'live' && this.hls) {
+      const syncPos = this.hls.liveSyncPosition;
+      if (typeof syncPos === 'number' && Number.isFinite(syncPos) && syncPos >= 0) {
+        this.video.currentTime = syncPos;
+        if (!this.isTimeBuffered(syncPos)) {
+          this.hls.startLoad(-1);
+        }
+      } else {
+        this.hls.startLoad(-1);
+      }
+      this.video.play().catch(() => {});
+      this.emitTimeline();
+      return;
+    }
+
+    this.setMode('live');
+    this.emit('loading', true);
+    this.startHlsSession(this.streamInfo.liveMasterPlaylistUrl, 'live', -1);
+  }
+
+  /**
+   * Seek to an absolute UTC epoch timestamp, seamlessly routing between live,
+   * local in-memory DVR, and VOD rewind.
+   */
+  seekToEpochMs(targetEpochMs: number): void {
+    if (this.destroyed || !Number.isFinite(targetEpochMs)) {
+      return;
+    }
+
+    if (this.isStandaloneVod) {
+      const durationSec =
+        Number.isFinite(this.video.duration) && this.video.duration > 0
+          ? this.video.duration
+          : this.vodDurationSeconds;
+      const durationMs = Math.max(0, durationSec * 1000);
+      const clampedMs = Math.max(0, Math.min(durationMs, targetEpochMs));
+      this.video.currentTime = clampedMs / 1000;
+      this.emitTimeline();
+      return;
+    }
+
+    if (!this.streamInfo) {
+      return;
+    }
+
+    const timeRange = this.ringBuffer.getTimeRange();
+    const resolution = resolveSeekTarget({
+      targetEpochMs,
+      liveEdgeEpochMs: this.liveEdgeEpochMs,
+      localBufferStartEpochMs: timeRange?.startMs ?? null,
+      vodStartEpochMs: this.streamInfo.vodStartedAtMs,
+      vodAvailable: this.streamInfo.vodAvailable,
+      enableVodRewind: this.settings.enableVodRewind,
+    });
+
+    if (resolution.targetMode === 'live') {
+      this.goLive();
+      return;
+    }
+
+    if (resolution.targetMode === 'local-dvr') {
+      this.seekToLocalDvr(resolution.clampedEpochMs);
+      return;
+    }
+
+    if (
+      resolution.targetMode === 'vod-dvr' &&
+      this.streamInfo.vodMasterPlaylistUrl
+    ) {
+      this.seekToVodDvr(
+        resolution.clampedEpochMs,
+        resolution.vodOffsetSeconds ?? 0,
+        this.streamInfo.vodMasterPlaylistUrl
+      );
+    }
+  }
+
+  /**
+   * Seek relative to the current playback epoch timestamp.
+   */
+  seekRelative(deltaSeconds: number): void {
+    if (
+      this.destroyed ||
+      (!this.streamInfo && !this.isStandaloneVod) ||
+      !Number.isFinite(deltaSeconds)
+    ) {
+      return;
+    }
+    const current = this.getTimelineState().currentEpochMs;
+    this.seekToEpochMs(current + deltaSeconds * 1000);
+  }
+
+  togglePlay(): void {
+    if (this.destroyed) {
+      return;
+    }
+    if (this.video.paused) {
+      this.video.play().catch(() => {});
+    } else {
+      this.video.pause();
+    }
+  }
+
+  setVolume(volume: number): void {
+    if (!Number.isFinite(volume)) {
+      return;
+    }
+    const clamped = Math.max(0, Math.min(1, volume));
+    this.video.volume = clamped;
+    this.settings.volume = clamped;
+  }
+
+  setMuted(muted: boolean): void {
+    this.video.muted = muted;
+    this.settings.muted = muted;
+  }
+
+  setPlaybackRate(rate: number): void {
+    if (!Number.isFinite(rate)) {
+      return;
+    }
+    this.video.playbackRate = Math.max(0.25, Math.min(4, rate));
+    this.emitTimeline();
+  }
+
+  setQuality(levelIndex: number): void {
+    this.desiredLevelIndex = levelIndex;
+    if (this.hls) {
+      this.hls.currentLevel = levelIndex;
+    }
+  }
+
+  setBufferProfile(profile: BufferProfile): void {
+    this.settings.bufferProfile = profile;
+    if (!this.hls || this.mode !== 'live') {
+      return;
+    }
+
+    const cfg = BUFFER_PROFILES[profile];
+    this.hls.config.lowLatencyMode = cfg.lowLatencyMode;
+    this.hls.config.liveSyncDurationCount = cfg.liveSyncDurationCount;
+    this.hls.config.liveMaxLatencyDurationCount = cfg.liveMaxLatencyDurationCount;
+    this.hls.config.maxBufferLength = cfg.maxBufferLength;
+    this.hls.config.maxMaxBufferLength = cfg.maxMaxBufferLength;
+    this.hls.config.backBufferLength = cfg.backBufferLength;
+    this.hls.config.highBufferWatchdogPeriod = cfg.highBufferWatchdogPeriod;
+    this.hls.lowLatencyMode = cfg.lowLatencyMode;
+  }
+
+  updateSettings(settings: PlayerSettings): void {
+    const prev = this.settings;
+    this.settings = { ...settings };
+
+    if (prev.bufferProfile !== settings.bufferProfile) {
+      this.setBufferProfile(settings.bufferProfile);
+    }
+
+    if (prev.localDvrMinutes !== settings.localDvrMinutes) {
+      this.ringBuffer.setMaxMinutes(settings.localDvrMinutes);
+      this.emitTimeline();
+    }
+
+    if (prev.volume !== settings.volume) {
+      this.video.volume = Math.max(0, Math.min(1, settings.volume));
+    }
+
+    if (prev.muted !== settings.muted) {
+      this.video.muted = settings.muted;
+    }
+
+    if (prev.adSwapEnabled && !settings.adSwapEnabled) {
+      this.adSwapActive = false;
+      this.backupVariantUrl = null;
+    }
+  }
+
+  getTimelineState(): TimelineState {
+    if (this.isStandaloneVod) {
+      const durationSec =
+        Number.isFinite(this.video.duration) && this.video.duration > 0
+          ? this.video.duration
+          : this.vodDurationSeconds;
+      const durationMs = Math.max(0, durationSec * 1000);
+      const currentMs = Math.max(
+        0,
+        Math.min(
+          durationMs,
+          (Number.isFinite(this.video.currentTime) ? this.video.currentTime : 0) * 1000
+        )
+      );
+      return {
+        mode: 'vod-dvr',
+        isLiveEdge: false,
+        paused: this.video.paused,
+        currentEpochMs: currentMs,
+        liveEdgeEpochMs: durationMs,
+        timelineStartEpochMs: 0,
+        localBufferStartEpochMs: durationMs,
+        localBufferEndEpochMs: durationMs,
+        vodStartEpochMs: 0,
+        vodAvailable: true,
+        latencySeconds: 0,
+        playbackRate: this.video.playbackRate || 1,
+        isStandaloneVod: true,
+      };
+    }
+
+    const range = this.ringBuffer.getTimeRange();
+    const localBufferStartEpochMs = range?.startMs ?? this.liveEdgeEpochMs;
+    const localBufferEndEpochMs = range?.endMs ?? this.liveEdgeEpochMs;
+    const vodStartEpochMs =
+      this.streamInfo?.vodAvailable && this.streamInfo.vodStartedAtMs !== null
+        ? this.streamInfo.vodStartedAtMs
+        : null;
+
+    const timelineStartEpochMs =
+      this.streamInfo?.vodAvailable &&
+      this.settings.enableVodRewind &&
+      vodStartEpochMs !== null
+        ? Math.min(vodStartEpochMs, localBufferStartEpochMs)
+        : localBufferStartEpochMs;
+
+    const rawCurrentEpochMs = this.computeCurrentEpochMs(
+      localBufferEndEpochMs,
+      vodStartEpochMs
+    );
+    const latencySeconds = Math.max(
+      0,
+      (this.liveEdgeEpochMs - rawCurrentEpochMs) / 1000
+    );
+    const liveSyncPos = this.hls?.liveSyncPosition;
+    const nearLiveSync =
+      typeof liveSyncPos === 'number' &&
+      Number.isFinite(liveSyncPos) &&
+      liveSyncPos >= 0 &&
+      liveSyncPos - this.video.currentTime <= 4.0;
+    const profileLiveThresholdMs = Math.max(
+      LIVE_EDGE_SNAP_THRESHOLD_MS,
+      (BUFFER_PROFILES[this.settings.bufferProfile].liveSyncDurationCount + 2) *
+        this.targetDurationSeconds *
+        1000
+    );
+    const isLiveEdge =
+      this.mode === 'live' &&
+      !this.video.paused &&
+      (nearLiveSync ||
+        this.liveEdgeEpochMs - rawCurrentEpochMs <= profileLiveThresholdMs);
+    const currentEpochMs = isLiveEdge ? this.liveEdgeEpochMs : rawCurrentEpochMs;
+
+    return {
+      mode: this.mode,
+      isLiveEdge,
+      paused: this.video.paused,
+      currentEpochMs,
+      liveEdgeEpochMs: this.liveEdgeEpochMs,
+      timelineStartEpochMs,
+      localBufferStartEpochMs,
+      localBufferEndEpochMs,
+      vodStartEpochMs,
+      vodAvailable: Boolean(this.streamInfo?.vodAvailable && this.settings.enableVodRewind),
+      latencySeconds,
+      playbackRate: this.video.playbackRate || 1,
+    };
+  }
+
+  getStats(): PlayerStats {
+    const dvrStats = this.ringBuffer.getStats();
+    const timeline = this.getTimelineState();
+    const bufferLengthSeconds = this.getForwardBufferLength();
+
+    const quality =
+      typeof this.video.getVideoPlaybackQuality === 'function'
+        ? this.video.getVideoPlaybackQuality()
+        : null;
+
+    const rawBw = this.hls?.bandwidthEstimate;
+    const bandwidthKbps =
+      typeof rawBw === 'number' && Number.isFinite(rawBw) && rawBw > 0
+        ? Math.round(rawBw / 1000)
+        : 0;
+
+    const activeLevelIdx = this.getCurrentLevel();
+    const activeLevel =
+      activeLevelIdx >= 0 ? this.hls?.levels[activeLevelIdx] : undefined;
+
+    const width = activeLevel?.width || this.video.videoWidth || 0;
+    const height = activeLevel?.height || this.video.videoHeight || 0;
+    const resolution = width > 0 && height > 0 ? `${width}x${height}` : '—';
+    const fps = activeLevel?.frameRate ? Math.round(activeLevel.frameRate) : 0;
+
+    return {
+      mode: this.mode,
+      bufferProfile: this.settings.bufferProfile,
+      bufferLengthSeconds,
+      latencySeconds: timeline.latencySeconds,
+      dvrSegmentsCount: dvrStats.count,
+      dvrDurationSeconds: dvrStats.durationSeconds,
+      dvrMemoryBytes: dvrStats.totalBytes,
+      droppedFrames: quality?.droppedVideoFrames ?? 0,
+      totalFrames: quality?.totalVideoFrames ?? 0,
+      bandwidthKbps,
+      resolution,
+      fps,
+      adSwapActive: this.adSwapActive,
+    };
+  }
+
+  getLevels(): QualityLevel[] {
+    if (!this.hls) {
+      return [];
+    }
+    return this.hls.levels
+      .map((level, index) => {
+        const fps = level.frameRate > 0 ? Math.round(level.frameRate) : undefined;
+        const fallbackName =
+          level.height > 0
+            ? `${level.height}p${fps && fps > 30 ? fps : ''}`
+            : `Level ${index + 1}`;
+        let name = level.name || fallbackName;
+        if (level.height >= 1440 && !/\b2k\b/i.test(name)) {
+          name = `${name} (2K)`;
+        }
+        return {
+          index,
+          name,
+          width: level.width,
+          height: level.height,
+          bitrate: level.bitrate,
+          fps,
+        };
+      })
+      .sort((a, b) => b.height - a.height || b.bitrate - a.bitrate);
+  }
+
+  getCurrentLevel(): number {
+    if (!this.hls) {
+      return -1;
+    }
+    return this.hls.currentLevel;
+  }
+
+  on(event: EngineEvent, handler: EngineEventHandler): () => void {
+    let set = this.listeners.get(event);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(event, set);
+    }
+    set.add(handler);
+    return () => {
+      set?.delete(handler);
+    };
+  }
+
+  destroy(): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.destroyed = true;
+
+    this.stopBackgroundPoller();
+    if (this.timelineTimer !== null) {
+      clearInterval(this.timelineTimer);
+      this.timelineTimer = null;
+    }
+
+    this.detachVideoListeners();
+    this.destroyHlsInstance();
+    this.ringBuffer.clear();
+    this.listeners.clear();
+  }
+
+  private seekToLocalDvr(targetEpochMs: number): void {
+    const segments = this.ringBuffer.getAll();
+    if (segments.length === 0) {
+      this.goLive();
+      return;
+    }
+
+    const first = segments[0];
+    const last = segments[segments.length - 1];
+    const clampedEpochMs = Math.max(
+      first.programDateTimeMs,
+      Math.min(targetEpochMs, last.programDateTimeMs + last.duration * 1000)
+    );
+
+    // Fast path: if already playing local-dvr and target falls inside the currently loaded
+    // virtual playlist window, seek the underlying <video> directly without recreating Hls.
+    if (this.mode === 'local-dvr' && this.hls && this.loadedVirtualSegments.length > 0) {
+      const loadedFirst = this.loadedVirtualSegments[0];
+      const loadedLast =
+        this.loadedVirtualSegments[this.loadedVirtualSegments.length - 1];
+      const loadedEndMs = loadedLast.programDateTimeMs + loadedLast.duration * 1000;
+      if (
+        clampedEpochMs >= loadedFirst.programDateTimeMs &&
+        clampedEpochMs <= loadedEndMs
+      ) {
+        const playingDate = this.hls.playingDate;
+        if (playingDate instanceof Date && Number.isFinite(playingDate.getTime())) {
+          this.video.currentTime = Math.max(
+            0,
+            this.video.currentTime + (clampedEpochMs - playingDate.getTime()) / 1000
+          );
+        } else {
+          this.video.currentTime = computeVirtualOffsetSeconds(
+            this.loadedVirtualSegments,
+            clampedEpochMs
+          );
+        }
+        this.emitTimeline();
+        return;
+      }
+    }
+
+    this.setMode('local-dvr');
+    this.startBackgroundPoller();
+    this.pendingTargetEpochMs = clampedEpochMs;
+    this.loadedVirtualSegments = segments;
+    this.networkRetryCount = 0;
+
+    const startPosition = computeVirtualOffsetSeconds(segments, clampedEpochMs);
+    this.emit('loading', true);
+    this.startHlsSession(DVR_VIRTUAL_PLAYLIST_URL, 'local-dvr', startPosition);
+  }
+
+  private seekToVodDvr(
+    clampedEpochMs: number,
+    vodOffsetSeconds: number,
+    vodUrl: string
+  ): void {
+    if (this.mode === 'vod-dvr' && this.hls) {
+      this.video.currentTime = vodOffsetSeconds;
+      this.emitTimeline();
+      return;
+    }
+
+    this.setMode('vod-dvr');
+    this.startBackgroundPoller();
+    this.pendingTargetEpochMs = clampedEpochMs;
+    this.loadedVirtualSegments = [];
+    this.networkRetryCount = 0;
+
+    this.emit('loading', true);
+    this.startHlsSession(vodUrl, 'vod-dvr', vodOffsetSeconds);
+  }
+
+  private startHlsSession(
+    sourceUrl: string,
+    mode: PlaybackMode,
+    startPosition: number
+  ): void {
+    this.destroyHlsInstance();
+
+    const config: Partial<HlsConfig> = {
+      ...buildHlsSessionConfig(mode, this.settings, startPosition),
+      startLevel: this.desiredLevelIndex,
+      loader: this.createLoaderClass(),
+    };
+
+    let hls: Hls;
+    try {
+      hls = new Hls(config);
+    } catch (err) {
+      this.emit('loading', false);
+      this.emit(
+        'error',
+        err instanceof Error ? err.message : 'Errore inizializzazione player HLS'
+      );
+      return;
+    }
+    this.hls = hls;
+
+    hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
+      if (this.destroyed || this.hls !== hls) {
+        return;
+      }
+      this.applyPreferredQuality(data.levels.length);
+      this.emit('levels', this.getLevels());
+      this.emit('loading', false);
+      this.video.play().catch(() => {});
+      this.emitTimeline();
+    });
+
+    hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
+      if (this.destroyed || this.hls !== hls) {
+        return;
+      }
+      this.emit('levelSwitched', data.level);
+      this.emitTimeline();
+    });
+
+    hls.on(Hls.Events.LEVEL_LOADED, (_event, data) => {
+      if (this.destroyed || this.hls !== hls || this.mode !== 'live') {
+        return;
+      }
+      if (data.details.url) {
+        this.activeMediaPlaylistUrl = data.details.url;
+      }
+      if (data.details.targetduration > 0) {
+        this.targetDurationSeconds = Math.ceil(data.details.targetduration);
+      }
+      const fragments = data.details.fragments;
+      if (fragments.length > 0) {
+        const last = fragments[fragments.length - 1];
+        const edgeMs =
+          last.endProgramDateTime ??
+          (last.programDateTime !== null
+            ? last.programDateTime + last.duration * 1000
+            : Date.now());
+        if (!this.hasPlaylistEdge) {
+          this.liveEdgeEpochMs = edgeMs;
+          this.hasPlaylistEdge = true;
+        } else {
+          this.liveEdgeEpochMs = Math.max(this.liveEdgeEpochMs, edgeMs);
+        }
+      }
+    });
+
+    hls.on(Hls.Events.FRAG_BUFFERED, () => {
+      if (this.destroyed || this.hls !== hls) {
+        return;
+      }
+      this.pendingTargetEpochMs = null;
+      this.emit('loading', false);
+      this.emitTimeline();
+    });
+
+    hls.on(Hls.Events.ERROR, (_event, data) => {
+      this.handleHlsError(hls, data);
+    });
+
+    hls.attachMedia(this.video);
+    hls.loadSource(sourceUrl);
+  }
+
+  private isTimeBuffered(time: number): boolean {
+    const buffered = this.video.buffered;
+    for (let i = 0; i < buffered.length; i++) {
+      if (time >= buffered.start(i) - 0.5 && time <= buffered.end(i) + 0.5) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private createLoaderClass(): { new (config: HlsConfig): Loader<LoaderContext> } {
+    const engine = this;
+    const BaseLoaderClass = Hls.DefaultConfig.loader;
+
+    return class DvrCustomLoader extends BaseLoaderClass {
+      private localAborted = false;
+      private localDestroyed = false;
+
+      override load(
+        context: LoaderContext,
+        config: LoaderConfiguration,
+        callbacks: LoaderCallbacks<LoaderContext>
+      ): void {
+        if (context.url.startsWith('btp-dvr://')) {
+          this.context = context;
+          this.localAborted = false;
+
+          queueMicrotask(() => {
+            if (this.localAborted || this.localDestroyed || engine.destroyed) {
+              return;
+            }
+            engine.serveVirtualRequest(context, callbacks, (stats) => {
+              this.stats = stats;
+            });
+          });
+          return;
+        }
+
+        if (engine.mode !== 'live') {
+          super.load(context, config, callbacks);
+          return;
+        }
+
+        const wrappedCallbacks: LoaderCallbacks<LoaderContext> = {
+          ...callbacks,
+          onSuccess: (response, stats, ctx, networkDetails) => {
+            const isPlaylistResponse =
+              (ctx.type === 'manifest' ||
+                ctx.type === 'level' ||
+                typeof response.data === 'string') &&
+              typeof response.data === 'string' &&
+              response.data.includes('#EXTINF');
+
+            if (
+              engine.mode === 'live' &&
+              engine.settings.adSwapEnabled &&
+              isPlaylistResponse
+            ) {
+              const playlistText = response.data as string;
+              if (hasStitchedAd(playlistText)) {
+                engine.adSwapActive = true;
+                void engine.resolveBackupPlaylist().then((clean) => {
+                  if (this.localAborted || this.localDestroyed || engine.destroyed) {
+                    return;
+                  }
+                  const finalResponse: LoaderResponse = clean
+                    ? { url: clean.url, data: clean.text }
+                    : response;
+                  engine.handleNetworkLoadSuccess(ctx, finalResponse);
+                  callbacks.onSuccess(finalResponse, stats, ctx, networkDetails);
+                });
+                return;
+              }
+
+              engine.adSwapActive = false;
+              engine.backupVariantUrl = null;
+            }
+
+            engine.handleNetworkLoadSuccess(ctx, response);
+            callbacks.onSuccess(response, stats, ctx, networkDetails);
+          },
+        };
+
+        super.load(context, config, wrappedCallbacks);
+      }
+
+      override abort(): void {
+        this.localAborted = true;
+        super.abort();
+      }
+
+      override destroy(): void {
+        this.localDestroyed = true;
+        this.localAborted = true;
+        super.destroy();
+      }
+    };
+  }
+
+  private serveVirtualRequest(
+    context: LoaderContext,
+    callbacks: LoaderCallbacks<LoaderContext>,
+    assignStats: (stats: LoaderStats) => void
+  ): void {
+    const url = context.url;
+
+    if (url === DVR_VIRTUAL_PLAYLIST_URL) {
+      const segments = this.ringBuffer.getAll();
+      this.loadedVirtualSegments = segments;
+      // Keep virtual DVR playlist open (no #EXT-X-ENDLIST) so hls.js polls new
+      // segments from the background ring buffer without firing `ended` and jumping to live.
+      const playlist = buildVirtualPlaylist(segments, this.targetDurationSeconds, false);
+      const byteLength = new TextEncoder().encode(playlist).byteLength;
+      const stats = createSyntheticStats(byteLength);
+      assignStats(stats);
+      callbacks.onSuccess({ url, data: playlist }, stats, context, null);
+      return;
+    }
+
+    if (url.startsWith(DVR_SEGMENT_PREFIX)) {
+      const sn = Number.parseInt(url.slice(DVR_SEGMENT_PREFIX.length), 10);
+      const entry = Number.isFinite(sn) ? this.ringBuffer.get(sn) : undefined;
+      if (!entry) {
+        const stats = createSyntheticStats(0);
+        assignStats(stats);
+        callbacks.onError(
+          { code: 404, text: `DVR segment ${sn} unavailable` },
+          context,
+          null,
+          stats
+        );
+        return;
+      }
+
+      const dataCopy = entry.data.slice(0);
+      const stats = createSyntheticStats(dataCopy.byteLength);
+      assignStats(stats);
+      callbacks.onSuccess({ url, data: dataCopy }, stats, context, null);
+      return;
+    }
+
+    if (url.startsWith(DVR_INIT_PREFIX)) {
+      const rawInitUrl = decodeURIComponent(url.slice(DVR_INIT_PREFIX.length));
+      const initData = this.ringBuffer.getInitSegment(rawInitUrl);
+      if (!initData) {
+        const stats = createSyntheticStats(0);
+        assignStats(stats);
+        callbacks.onError(
+          { code: 404, text: 'DVR init segment unavailable' },
+          context,
+          null,
+          stats
+        );
+        return;
+      }
+
+      const dataCopy = initData.slice(0);
+      const stats = createSyntheticStats(dataCopy.byteLength);
+      assignStats(stats);
+      callbacks.onSuccess({ url, data: dataCopy }, stats, context, null);
+      return;
+    }
+
+    const stats = createSyntheticStats(0);
+    assignStats(stats);
+    callbacks.onError({ code: 404, text: 'Unknown virtual DVR URL' }, context, null, stats);
+  }
+
+  private handleNetworkLoadSuccess(
+    context: LoaderContext,
+    response: LoaderResponse
+  ): void {
+    if (this.destroyed || this.mode !== 'live') {
+      return;
+    }
+
+    if (context.type === 'level') {
+      const playlistCtx = context as PlaylistLoaderContext;
+      const activeUrl = playlistCtx.levelDetails?.url || context.url;
+      if (activeUrl && !activeUrl.startsWith('btp-dvr://')) {
+        this.activeMediaPlaylistUrl = activeUrl;
+      }
+      return;
+    }
+
+    if (context.type === 'media-fragment') {
+      if (
+        this.adSwapActive ||
+        context.url.toLowerCase().includes('stitched-ad')
+      ) {
+        return;
+      }
+      const fragCtx = context as FragmentLoaderContext;
+      if (fragCtx.frag) {
+        if (fragCtx.frag.url?.toLowerCase().includes('stitched-ad')) {
+          return;
+        }
+        this.captureLiveFragment(fragCtx.frag, response.data);
+      }
+    }
+  }
+
+  private async resolveBackupPlaylist(): Promise<{ url: string; text: string } | null> {
+    if (this.destroyed || !this.streamInfo) {
+      return null;
+    }
+
+    if (this.backupVariantUrl) {
+      try {
+        const cachedText = await fetchTextWithFallback(this.backupVariantUrl);
+        if (!hasStitchedAd(cachedText)) {
+          return { url: this.backupVariantUrl, text: cachedText };
+        }
+      } catch {
+        // Cached backup playlist failed or expired; fall back to fresh resolution.
+      }
+      this.backupVariantUrl = null;
+    }
+
+    if (!this.backupFetchPromise) {
+      const channel = this.streamInfo.channel;
+      const authToken = this.authToken;
+      const supportedCodecs = this.supportedCodecs;
+
+      this.backupFetchPromise = this.requestBackupLivePlaylist(
+        channel,
+        authToken,
+        supportedCodecs
+      ).finally(() => {
+        this.backupFetchPromise = null;
+      });
+    }
+
+    const result = await this.backupFetchPromise;
+    if (!result || hasStitchedAd(result.variantText)) {
+      return null;
+    }
+
+    this.backupVariantUrl = result.variantUrl;
+    return { url: result.variantUrl, text: result.variantText };
+  }
+
+  private async requestBackupLivePlaylist(
+    channel: string,
+    authToken?: string,
+    supportedCodecs?: string
+  ): Promise<BackupLivePlaylistResult | null> {
+    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+      return null;
+    }
+
+    const req: BackgroundRequest = {
+      type: 'FETCH_BACKUP_LIVE_PLAYLIST',
+      channel,
+      authToken,
+      supportedCodecs,
+    };
+
+    return new Promise<BackupLivePlaylistResult | null>((resolve) => {
+      try {
+        chrome.runtime.sendMessage(
+          req,
+          (reply: BackgroundResponse<BackupLivePlaylistResult | null>) => {
+            if (chrome.runtime.lastError || !reply?.ok) {
+              resolve(null);
+              return;
+            }
+            resolve(reply.data ?? null);
+          }
+        );
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  private captureLiveFragment(frag: Fragment, rawData: unknown): void {
+    if (this.adSwapActive || frag.url?.toLowerCase().includes('stitched-ad')) {
+      return;
+    }
+    const bufferCopy = cloneToArrayBuffer(rawData);
+    if (!bufferCopy) {
+      return;
+    }
+
+    if (frag.sn === 'initSegment') {
+      if (frag.url) {
+        this.ringBuffer.setInitSegment(frag.url, bufferCopy);
+      }
+      return;
+    }
+
+    if (typeof frag.sn !== 'number' || frag.sn < 0 || frag.bitrateTest) {
+      return;
+    }
+
+    const existingSegments = this.ringBuffer.getAll();
+    const prev =
+      existingSegments.length > 0 ? existingSegments[existingSegments.length - 1] : null;
+
+    let programDateTimeMs: number;
+    if (
+      typeof frag.programDateTime === 'number' &&
+      Number.isFinite(frag.programDateTime) &&
+      frag.programDateTime > 0
+    ) {
+      programDateTimeMs = frag.programDateTime;
+    } else if (prev && frag.sn > prev.sn) {
+      programDateTimeMs = prev.programDateTimeMs + prev.duration * 1000;
+    } else {
+      programDateTimeMs = Date.now() - frag.duration * 1000;
+    }
+
+    const discontinuity =
+      (this.lastCapturedCc !== null &&
+        frag.cc !== this.lastCapturedCc &&
+        (this.lastCapturedSn === null || frag.sn > this.lastCapturedSn)) ||
+      Boolean(frag.tagList?.some((tag) => tag[0] === 'DIS'));
+
+    this.lastCapturedCc = frag.cc;
+    this.lastCapturedSn = frag.sn;
+
+    const initSegmentUrl = frag.initSegment?.url || undefined;
+    if (
+      initSegmentUrl &&
+      !this.ringBuffer.getInitSegment(initSegmentUrl) &&
+      frag.initSegment?.data
+    ) {
+      const initCopy = cloneToArrayBuffer(frag.initSegment.data);
+      if (initCopy) {
+        this.ringBuffer.setInitSegment(initSegmentUrl, initCopy);
+      }
+    }
+
+    this.ringBuffer.push({
+      sn: frag.sn,
+      url: frag.url,
+      duration: frag.duration,
+      programDateTimeMs,
+      data: bufferCopy,
+      byteLength: bufferCopy.byteLength,
+      discontinuity,
+      initSegmentUrl,
+    });
+
+    this.liveEdgeEpochMs = Math.max(
+      this.liveEdgeEpochMs,
+      programDateTimeMs + frag.duration * 1000
+    );
+  }
+
+  private startBackgroundPoller(): void {
+    if (this.pollerTimer !== null) {
+      return;
+    }
+    void this.pollLivePlaylist();
+    this.pollerTimer = setInterval(() => {
+      void this.pollLivePlaylist();
+    }, 2000);
+  }
+
+  private stopBackgroundPoller(): void {
+    if (this.pollerTimer !== null) {
+      clearInterval(this.pollerTimer);
+      this.pollerTimer = null;
+    }
+  }
+
+  private shouldContinuePolling(): boolean {
+    return !this.destroyed && !this.isStandaloneVod && this.mode !== 'live';
+  }
+
+  private async pollLivePlaylist(): Promise<void> {
+    if (
+      !this.shouldContinuePolling() ||
+      this.pollingInFlight ||
+      !this.activeMediaPlaylistUrl
+    ) {
+      return;
+    }
+
+    this.pollingInFlight = true;
+    const playlistUrl = this.activeMediaPlaylistUrl;
+
+    try {
+      const m3u8Text = await fetchTextWithFallback(playlistUrl);
+      if (!this.shouldContinuePolling()) {
+        return;
+      }
+
+      const parsed = parseMediaPlaylistSegments(m3u8Text, playlistUrl);
+      if (parsed.length === 0) {
+        return;
+      }
+
+      const lastParsed = parsed[parsed.length - 1];
+      this.targetDurationSeconds = Math.max(1, lastParsed.targetDuration);
+
+      const existing = this.ringBuffer.getAll();
+      const maxCachedSn =
+        existing.length > 0 ? existing[existing.length - 1].sn : -1;
+
+      const missing = parsed.filter(
+        (seg) => !this.ringBuffer.get(seg.sn) && seg.sn > maxCachedSn
+      );
+
+      // Process sequentially in small batches to stay gentle on bandwidth while keeping order.
+      for (const seg of missing) {
+        if (!this.shouldContinuePolling()) {
+          return;
+        }
+
+        if (seg.initSegmentUrl && !this.ringBuffer.getInitSegment(seg.initSegmentUrl)) {
+          try {
+            const initResp = await fetch(seg.initSegmentUrl);
+            if (initResp.ok) {
+              const initBuf = await initResp.arrayBuffer();
+              if (this.shouldContinuePolling()) {
+                this.ringBuffer.setInitSegment(seg.initSegmentUrl, initBuf);
+              }
+            }
+          } catch {
+            // Skip failed init fetch; next poll will retry.
+          }
+        }
+
+        const segResp = await fetch(seg.url);
+        if (!segResp.ok) {
+          continue;
+        }
+        const segBuf = await segResp.arrayBuffer();
+        if (!this.shouldContinuePolling()) {
+          return;
+        }
+
+        const latest = this.ringBuffer.getAll();
+        const prev = latest.length > 0 ? latest[latest.length - 1] : null;
+        const pdtMs =
+          seg.programDateTimeMs ??
+          (prev
+            ? prev.programDateTimeMs + prev.duration * 1000
+            : Date.now() - seg.duration * 1000);
+
+        this.ringBuffer.push({
+          sn: seg.sn,
+          url: seg.url,
+          duration: seg.duration,
+          programDateTimeMs: pdtMs,
+          data: segBuf,
+          byteLength: segBuf.byteLength,
+          discontinuity: seg.discontinuity,
+          initSegmentUrl: seg.initSegmentUrl,
+        });
+
+        this.liveEdgeEpochMs = Math.max(
+          this.liveEdgeEpochMs,
+          pdtMs + seg.duration * 1000
+        );
+      }
+
+      const lastRange = this.ringBuffer.getTimeRange();
+      if (lastRange) {
+        this.liveEdgeEpochMs = Math.max(this.liveEdgeEpochMs, lastRange.endMs);
+      }
+      this.emitTimeline();
+    } catch {
+      // Background polling errors are transient; ignore and wait for next interval.
+    } finally {
+      this.pollingInFlight = false;
+    }
+  }
+
+  private handleHlsError(hls: Hls, data: ErrorData): void {
+    if (this.destroyed || this.hls !== hls || !data.fatal) {
+      return;
+    }
+
+    if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+      const now = Date.now();
+      this.mediaRecoveryTimestamps = this.mediaRecoveryTimestamps.filter(
+        (ts) => now - ts < 10_000
+      );
+      if (this.mediaRecoveryTimestamps.length < 2) {
+        this.mediaRecoveryTimestamps.push(now);
+        if (this.mediaRecoveryTimestamps.length === 2) {
+          hls.swapAudioCodec();
+        }
+        hls.recoverMediaError();
+        return;
+      }
+    }
+
+    if (data.type === Hls.ErrorTypes.NETWORK_ERROR && this.networkRetryCount < 3) {
+      this.networkRetryCount += 1;
+      hls.startLoad();
+      return;
+    }
+
+    this.emit('loading', false);
+    this.emit('error', {
+      message: data.reason || data.error?.message || data.details,
+      type: data.type,
+      details: data.details,
+    });
+  }
+
+  private handleVideoEnded(): void {
+    if (this.destroyed || this.mode !== 'local-dvr') {
+      return;
+    }
+
+    // Never jump back to live automatically when watching local DVR;
+    // instead fetch any newly arrived segments and resume loading in place.
+    void this.pollLivePlaylist();
+    if (this.hls) {
+      this.hls.startLoad();
+    }
+  }
+
+  private applyPreferredQuality(levelCount: number): void {
+    if (!this.hls || levelCount <= 0) {
+      return;
+    }
+
+    if (this.desiredLevelIndex >= 0 && this.desiredLevelIndex < levelCount) {
+      this.hls.currentLevel = this.desiredLevelIndex;
+      return;
+    }
+
+    if (this.settings.autoQuality) {
+      this.hls.currentLevel = -1;
+      return;
+    }
+
+    const pref = this.settings.preferredQuality.toLowerCase();
+    const levels = this.hls.levels;
+
+    if (pref === 'source' || pref === 'chunked') {
+      let bestIdx = 0;
+      for (let i = 1; i < levels.length; i++) {
+        if (levels[i].bitrate > levels[bestIdx].bitrate) {
+          bestIdx = i;
+        }
+      }
+      this.hls.currentLevel = bestIdx;
+      return;
+    }
+
+    const matchIdx = levels.findIndex((lvl) => {
+      const name = (lvl.name || '').toLowerCase();
+      const resLabel = lvl.height > 0 ? `${lvl.height}p` : '';
+      return name === pref || name.includes(pref) || resLabel === pref;
+    });
+
+    if (matchIdx !== -1) {
+      this.hls.currentLevel = matchIdx;
+    }
+  }
+
+  private computeCurrentEpochMs(
+    localBufferEndEpochMs: number,
+    vodStartEpochMs: number | null
+  ): number {
+    if (this.pendingTargetEpochMs !== null) {
+      return this.pendingTargetEpochMs;
+    }
+
+    if (this.mode === 'live') {
+      const playingDate = this.hls?.playingDate;
+      if (playingDate instanceof Date && Number.isFinite(playingDate.getTime())) {
+        return playingDate.getTime();
+      }
+      const latencyMs = Math.max(0, (this.hls?.latency ?? 0) * 1000);
+      return Math.max(0, this.liveEdgeEpochMs - latencyMs);
+    }
+
+    if (this.mode === 'local-dvr') {
+      const playingDate = this.hls?.playingDate;
+      if (playingDate instanceof Date && Number.isFinite(playingDate.getTime())) {
+        return playingDate.getTime();
+      }
+      const currentTime = Number.isFinite(this.video.currentTime)
+        ? this.video.currentTime
+        : 0;
+      const mapped = computeEpochFromVirtualTime(this.loadedVirtualSegments, currentTime);
+      return mapped ?? localBufferEndEpochMs;
+    }
+
+    // 'vod-dvr'
+    if (vodStartEpochMs !== null) {
+      const currentTime = Number.isFinite(this.video.currentTime)
+        ? this.video.currentTime
+        : 0;
+      return vodStartEpochMs + currentTime * 1000;
+    }
+
+    return localBufferEndEpochMs;
+  }
+
+  private getForwardBufferLength(): number {
+    const info = this.hls?.mainForwardBufferInfo;
+    if (info && Number.isFinite(info.len)) {
+      return Math.max(0, info.len);
+    }
+
+    const buffered = this.video.buffered;
+    const current = this.video.currentTime;
+    if (!buffered || !Number.isFinite(current)) {
+      return 0;
+    }
+    for (let i = 0; i < buffered.length; i++) {
+      if (current >= buffered.start(i) && current <= buffered.end(i)) {
+        return Math.max(0, buffered.end(i) - current);
+      }
+    }
+    return 0;
+  }
+
+  private setMode(nextMode: PlaybackMode): void {
+    if (this.mode !== nextMode) {
+      this.mode = nextMode;
+      this.emit('modeChanged', nextMode);
+    } else {
+      this.mode = nextMode;
+    }
+  }
+
+  private emit(event: EngineEvent, payload?: unknown): void {
+    const set = this.listeners.get(event);
+    if (!set) {
+      return;
+    }
+    for (const handler of set) {
+      handler(payload);
+    }
+  }
+
+  private emitTimeline(): void {
+    if (!this.destroyed && (this.streamInfo || this.isStandaloneVod)) {
+      this.emit('timeline', this.getTimelineState());
+    }
+  }
+
+  private attachVideoListeners(): void {
+    this.video.addEventListener('play', this.onVideoPlay);
+    this.video.addEventListener('pause', this.onVideoPause);
+    this.video.addEventListener('timeupdate', this.onVideoTimeUpdate);
+    this.video.addEventListener('seeked', this.onVideoSeeked);
+    this.video.addEventListener('ratechange', this.onVideoRateChange);
+    this.video.addEventListener('waiting', this.onVideoWaiting);
+    this.video.addEventListener('playing', this.onVideoPlaying);
+    this.video.addEventListener('ended', this.onVideoEnded);
+  }
+
+  private detachVideoListeners(): void {
+    this.video.removeEventListener('play', this.onVideoPlay);
+    this.video.removeEventListener('pause', this.onVideoPause);
+    this.video.removeEventListener('timeupdate', this.onVideoTimeUpdate);
+    this.video.removeEventListener('seeked', this.onVideoSeeked);
+    this.video.removeEventListener('ratechange', this.onVideoRateChange);
+    this.video.removeEventListener('waiting', this.onVideoWaiting);
+    this.video.removeEventListener('playing', this.onVideoPlaying);
+    this.video.removeEventListener('ended', this.onVideoEnded);
+  }
+
+  private destroyHlsInstance(): void {
+    if (this.hls) {
+      this.hls.destroy();
+      this.hls = null;
+    }
+  }
+}

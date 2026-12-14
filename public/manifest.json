@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "Better Twitch Player",
+  "version": "1.0.0",
+  "description": "Sostituisce il player di Twitch con un player HLS leggero anti-lag dotato di rewind istantaneo e timeline ibrida Live/VOD.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://www.twitch.tv/*",
+    "https://gql.twitch.tv/*",
+    "https://usher.ttvnw.net/*",
+    "https://*.ttvnw.net/*",
+    "https://*.cloudfront.net/*",
+    "https://7tv.io/*",
+    "https://api.7tv.app/*",
+    "https://cdn.7tv.app/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.twitch.tv/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

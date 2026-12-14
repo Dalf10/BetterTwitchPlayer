@@ -1,0 +1,22 @@
+{
+  "name": "better-twitch-player",
+  "version": "1.0.0",
+  "description": "Better Twitch Player — Anti-lag HLS player with hybrid local DVR & live-to-VOD rewind for Chrome and Opera GX.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "hls.js": "^1.5.18"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "esbuild": "^0.24.2",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

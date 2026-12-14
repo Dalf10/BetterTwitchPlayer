@@ -1,0 +1,676 @@
+import { HlsDvrEngine } from '../player/hls-dvr-engine';
+import { loadSettings, onSettingsChanged, saveSettings } from '../shared/settings';
+import type {
+  BackgroundRequest,
+  BackgroundResponse,
+  ChatMessage,
+  LiveStreamInfo,
+  PlayerSettings,
+  ThirdPartyEmote,
+  VodChatComment,
+  VodStreamInfo,
+} from '../shared/types';
+import { PlayerUI } from '../ui/player-ui';
+import { ChatHistorySync } from './chat-history';
+import { ChatObserver } from './chat-observer';
+import { applyThirdPartyEmotes, buildEmoteMap } from './emote-parser';
+import { findTwitchPlayerContainer, PlayerReplacer } from './player-replacer';
+import {
+  getTwitchAuthTokenFromCookie,
+  type TwitchRoute,
+  watchTwitchRoute,
+} from './twitch-detector';
+import { TwitchIrcChat } from './twitch-irc-chat';
+
+function detectSupportedCodecs(): string {
+  const codecs: string[] = [];
+  if (
+    typeof MediaSource !== 'undefined' &&
+    typeof MediaSource.isTypeSupported === 'function'
+  ) {
+    if (MediaSource.isTypeSupported('video/mp4; codecs="av01.0.08M.08"')) {
+      codecs.push('av1');
+    }
+    if (
+      MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L120.90"') ||
+      MediaSource.isTypeSupported('video/mp4; codecs="hev1.1.6.L120.90"')
+    ) {
+      codecs.push('h265');
+    }
+  } else {
+    codecs.push('av1', 'h265');
+  }
+  codecs.push('h264');
+  return codecs.join(',');
+}
+
+function getRouteKey(route: TwitchRoute): string {
+  switch (route.kind) {
+    case 'live':
+      return `live:${route.channel}`;
+    case 'vod':
+      return `vod:${route.vodId}`;
+    case 'none':
+      return 'none';
+  }
+}
+
+function requestBackground<T>(request: BackgroundRequest): Promise<T> {
+  return new Promise((resolve, reject) => {
+    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+      reject(new Error('Runtime estensione non disponibile'));
+      return;
+    }
+    chrome.runtime.sendMessage(request, (response: BackgroundResponse<T> | undefined) => {
+      if (chrome.runtime.lastError) {
+        reject(new Error(chrome.runtime.lastError.message));
+        return;
+      }
+      if (!response) {
+        reject(new Error('Nessuna risposta dal service worker'));
+        return;
+      }
+      if (!response.ok) {
+        reject(new Error(response.error || 'Errore sconosciuto'));
+        return;
+      }
+      resolve(response.data);
+    });
+  });
+}
+
+class BetterTwitchController {
+  private settings: PlayerSettings;
+  private currentRoute: TwitchRoute = { kind: 'none' };
+  private nativeFallbackForRoute = false;
+  private sessionGeneration = 0;
+
+  private replacer: PlayerReplacer | null = null;
+  private ui: PlayerUI | null = null;
+  private engine: HlsDvrEngine | null = null;
+  private chatObserver: ChatObserver | null = null;
+  private ircChat: TwitchIrcChat | null = null;
+  private chatHistory: ChatHistorySync | null = null;
+  private emoteMap = new Map<string, ThirdPartyEmote>();
+
+  private activeVodId: string | null = null;
+  private activeVodStartEpochMs = 0;
+  private isStandaloneVodSession = false;
+  private activeAuthToken: string | undefined = undefined;
+
+  private readonly seenChatIds = new Set<string>();
+  private readonly recentChatSignatures = new Map<string, number>();
+  private returnPillEl: HTMLButtonElement | null = null;
+  private unsubEngine: Array<() => void> = [];
+  private uiRefreshTimer: number | null = null;
+  private unwatchNavigation: (() => void) | null = null;
+  private unwatchSettings: (() => void) | null = null;
+
+  constructor(initialSettings: PlayerSettings) {
+    this.settings = initialSettings;
+  }
+
+  public start(): void {
+    this.unwatchSettings = onSettingsChanged((nextSettings) => {
+      this.handleSettingsChange(nextSettings);
+    });
+
+    this.unwatchNavigation = watchTwitchRoute((route) => {
+      this.handleRouteChange(route);
+    });
+  }
+
+  public destroy(): void {
+    this.removeReturnPill();
+    this.teardownSession();
+    this.unwatchNavigation?.();
+    this.unwatchNavigation = null;
+    this.unwatchSettings?.();
+    this.unwatchSettings = null;
+  }
+
+  private applySettingsToActiveSession(nextSettings: PlayerSettings): void {
+    this.engine?.updateSettings(nextSettings);
+    this.ui?.updateSettings(nextSettings);
+  }
+
+  private handleSettingsChange(nextSettings: PlayerSettings): void {
+    const wasEnabled = this.settings.enabled;
+    this.settings = nextSettings;
+
+    if (!nextSettings.enabled) {
+      this.removeReturnPill();
+      this.teardownSession();
+      return;
+    }
+
+    if (
+      !wasEnabled &&
+      nextSettings.enabled &&
+      this.currentRoute.kind !== 'none' &&
+      !this.nativeFallbackForRoute
+    ) {
+      void this.startRouteSession(this.currentRoute);
+      return;
+    }
+
+    this.applySettingsToActiveSession(nextSettings);
+  }
+
+  private handleRouteChange(route: TwitchRoute): void {
+    if (getRouteKey(route) === getRouteKey(this.currentRoute)) {
+      return;
+    }
+
+    this.currentRoute = route;
+    this.nativeFallbackForRoute = false;
+    this.removeReturnPill();
+    this.teardownSession();
+
+    if (route.kind !== 'none' && this.settings.enabled) {
+      void this.startRouteSession(route);
+    }
+  }
+
+  private teardownSession(): void {
+    this.sessionGeneration++;
+
+    if (this.uiRefreshTimer !== null) {
+      window.clearInterval(this.uiRefreshTimer);
+      this.uiRefreshTimer = null;
+    }
+
+    for (const unsub of this.unsubEngine) {
+      unsub();
+    }
+    this.unsubEngine = [];
+
+    this.chatObserver?.destroy();
+    this.chatObserver = null;
+
+    this.ircChat?.destroy();
+    this.ircChat = null;
+
+    this.chatHistory?.destroy();
+    this.chatHistory = null;
+
+    this.emoteMap.clear();
+    this.seenChatIds.clear();
+    this.recentChatSignatures.clear();
+    this.activeVodId = null;
+    this.activeVodStartEpochMs = 0;
+    this.isStandaloneVodSession = false;
+    this.activeAuthToken = undefined;
+
+    this.engine?.destroy();
+    this.engine = null;
+
+    this.ui?.destroy();
+    this.ui = null;
+
+    this.replacer?.destroy();
+    this.replacer = null;
+  }
+
+  private enrichChatMessage(msg: ChatMessage): ChatMessage {
+    if (this.emoteMap.size === 0) {
+      return msg;
+    }
+    return {
+      ...msg,
+      fragments: applyThirdPartyEmotes(msg.fragments, this.emoteMap),
+    };
+  }
+
+  private load7TvEmotes(
+    twitchUserId: string | null | undefined,
+    gen: number
+  ): void {
+    void requestBackground<ThirdPartyEmote[]>({
+      type: 'FETCH_7TV_EMOTES',
+      twitchUserId: twitchUserId ?? null,
+    })
+      .then((emotes) => {
+        if (gen !== this.sessionGeneration || !Array.isArray(emotes)) {
+          return;
+        }
+        this.emoteMap = buildEmoteMap(emotes);
+      })
+      .catch(() => {});
+  }
+
+  private async startRouteSession(route: TwitchRoute): Promise<void> {
+    if (route.kind === 'none') {
+      return;
+    }
+
+    this.removeReturnPill();
+    this.teardownSession();
+    const gen = this.sessionGeneration;
+    const expectedKey = getRouteKey(route);
+
+    const authToken = getTwitchAuthTokenFromCookie();
+    const supportedCodecs = detectSupportedCodecs();
+    this.activeAuthToken = authToken;
+    this.isStandaloneVodSession = route.kind === 'vod';
+
+    // Preload global 7TV emotes immediately; channel emotes are merged once channelUserId resolves
+    this.load7TvEmotes(null, gen);
+
+    let livePromise: Promise<LiveStreamInfo> | null = null;
+    let vodPromise: Promise<VodStreamInfo> | null = null;
+
+    const ensureStreamFetch = (): Promise<LiveStreamInfo | VodStreamInfo> => {
+      if (route.kind === 'live') {
+        if (!livePromise) {
+          livePromise = requestBackground<LiveStreamInfo>({
+            type: 'FETCH_LIVE_STREAM',
+            channel: route.channel,
+            authToken,
+            supportedCodecs,
+          });
+        }
+        return livePromise;
+      }
+
+      if (!vodPromise) {
+        vodPromise = requestBackground<VodStreamInfo>({
+          type: 'FETCH_VOD_STREAM',
+          vodId: route.vodId,
+          authToken,
+          supportedCodecs,
+        });
+      }
+      return vodPromise;
+    };
+
+    // Start background metadata & playlist lookup immediately in parallel with DOM mounting
+    void ensureStreamFetch().catch(() => {});
+
+    this.replacer = new PlayerReplacer({
+      onContainerReady: (hostEl) => {
+        if (
+          gen !== this.sessionGeneration ||
+          getRouteKey(this.currentRoute) !== expectedKey
+        ) {
+          return;
+        }
+        void this.mountPlayer(
+          hostEl,
+          route,
+          gen,
+          authToken,
+          supportedCodecs,
+          ensureStreamFetch
+        );
+      },
+    });
+  }
+
+  private async mountPlayer(
+    hostEl: HTMLElement,
+    route: Exclude<TwitchRoute, { kind: 'none' }>,
+    gen: number,
+    authToken: string | undefined,
+    supportedCodecs: string,
+    fetchStream: () => Promise<LiveStreamInfo | VodStreamInfo>
+  ): Promise<void> {
+    const expectedKey = getRouteKey(route);
+
+    const ui = new PlayerUI(
+      hostEl,
+      {
+        onTogglePlay: () => {
+          this.engine?.togglePlay();
+        },
+        onSeekEpoch: (epochMs) => {
+          this.engine?.seekToEpochMs(epochMs);
+        },
+        onSeekRelative: (deltaSeconds) => {
+          this.engine?.seekRelative(deltaSeconds);
+        },
+        onGoLive: () => {
+          this.engine?.goLive();
+        },
+        onVolumeChange: (volume) => {
+          const muted = volume <= 0;
+          this.engine?.setVolume(volume);
+          this.engine?.setMuted(muted);
+          this.settings = { ...this.settings, volume, muted };
+          void saveSettings({ volume, muted });
+        },
+        onMuteToggle: () => {
+          const video = this.ui?.getVideoElement();
+          const nextMuted = !(video?.muted ?? this.settings.muted);
+          this.engine?.setMuted(nextMuted);
+          this.settings = { ...this.settings, muted: nextMuted };
+          void saveSettings({ muted: nextMuted });
+        },
+        onSpeedChange: (rate) => {
+          this.engine?.setPlaybackRate(rate);
+        },
+        onQualityChange: (levelIndex) => {
+          this.engine?.setQuality(levelIndex);
+          const autoQuality = levelIndex === -1;
+          void saveSettings({ autoQuality });
+        },
+        onBufferProfileChange: (profile) => {
+          this.engine?.setBufferProfile(profile);
+          this.settings = { ...this.settings, bufferProfile: profile };
+          void saveSettings({ bufferProfile: profile });
+        },
+        onStatsToggle: (showStats) => {
+          this.settings = { ...this.settings, showStats };
+          void saveSettings({ showStats });
+        },
+        onSettingsPatch: (partial) => {
+          const merged = { ...this.settings, ...partial };
+          this.settings = merged;
+          this.applySettingsToActiveSession(merged);
+          void saveSettings(partial);
+        },
+        onTheaterToggle: () => {
+          this.replacer?.triggerTwitchTheaterMode();
+        },
+        onRestoreNative: () => {
+          this.nativeFallbackForRoute = true;
+          this.teardownSession();
+          this.showReturnPill(route);
+        },
+        onRetry: () => {
+          if (getRouteKey(this.currentRoute) === expectedKey) {
+            void this.startRouteSession(route);
+          }
+        },
+      },
+      this.settings
+    );
+
+    const engine = new HlsDvrEngine(ui.getVideoElement(), this.settings);
+    engine.setStreamContext(authToken, supportedCodecs);
+
+    const chatHistory = new ChatHistorySync({
+      onEmit: (msg) => {
+        if (gen !== this.sessionGeneration || !this.ui) {
+          return;
+        }
+        this.ui.pushChatMessage(this.enrichChatMessage(msg));
+      },
+      onClear: () => {
+        if (gen !== this.sessionGeneration || !this.ui) {
+          return;
+        }
+        this.ui.clearChat();
+      },
+      onRequestVodComments: (offsetSeconds) => {
+        if (
+          gen !== this.sessionGeneration ||
+          !this.activeVodId ||
+          !this.chatHistory
+        ) {
+          return;
+        }
+        const requestedVodId = this.activeVodId;
+        const baseEpochMs = this.activeVodStartEpochMs;
+        void requestBackground<VodChatComment[]>({
+          type: 'FETCH_VOD_COMMENTS',
+          vodId: requestedVodId,
+          offsetSeconds,
+          authToken: this.activeAuthToken,
+        })
+          .then((comments) => {
+            if (
+              gen !== this.sessionGeneration ||
+              this.activeVodId !== requestedVodId ||
+              !this.chatHistory ||
+              !this.engine
+            ) {
+              return;
+            }
+            const converted: ChatMessage[] = comments.map((c) => ({
+              id: `vod-${c.id}`,
+              timestampMs: baseEpochMs + c.contentOffsetSeconds * 1000,
+              author: c.author,
+              authorColor: c.authorColor,
+              badges: [],
+              fragments: applyThirdPartyEmotes(c.fragments, this.emoteMap),
+            }));
+            this.chatHistory.mergeHistoricalMessages(converted);
+            this.chatHistory.syncToTimeline(
+              this.engine.getTimelineState(),
+              this.settings.chatOverlayMaxMessages
+            );
+          })
+          .catch(() => {});
+      },
+    });
+
+    this.ui = ui;
+    this.engine = engine;
+    this.chatHistory = chatHistory;
+
+    const recordIncomingChat = (rawMsg: ChatMessage): void => {
+      if (gen !== this.sessionGeneration || !this.chatHistory) {
+        return;
+      }
+      if (this.seenChatIds.has(rawMsg.id)) {
+        return;
+      }
+
+      const plainText = rawMsg.fragments
+        .map((f) => (f.type === 'text' ? f.text : f.alt))
+        .join('')
+        .trim();
+      const sig = `${rawMsg.author.toLowerCase()}:${plainText}`;
+      const now = Date.now();
+      const prevTs = this.recentChatSignatures.get(sig);
+      if (prevTs !== undefined && now - prevTs < 3000) {
+        this.seenChatIds.add(rawMsg.id);
+        return;
+      }
+
+      this.seenChatIds.add(rawMsg.id);
+      if (this.seenChatIds.size > 500) {
+        const firstId = this.seenChatIds.values().next().value;
+        if (firstId !== undefined) {
+          this.seenChatIds.delete(firstId);
+        }
+      }
+
+      this.recentChatSignatures.set(sig, now);
+      if (this.recentChatSignatures.size > 200) {
+        const oldestKey = this.recentChatSignatures.keys().next().value;
+        if (oldestKey !== undefined) {
+          this.recentChatSignatures.delete(oldestKey);
+        }
+      }
+
+      const timestampedMsg: ChatMessage =
+        this.isStandaloneVodSession && this.engine
+          ? {
+              ...rawMsg,
+              timestampMs: this.engine.getTimelineState().currentEpochMs,
+            }
+          : rawMsg;
+
+      this.chatHistory.recordLiveMessage(this.enrichChatMessage(timestampedMsg));
+    };
+
+    this.chatObserver = new ChatObserver(recordIncomingChat);
+    if (route.kind === 'live') {
+      this.ircChat = new TwitchIrcChat(route.channel, recordIncomingChat);
+    }
+
+    const syncTimelineAndChat = (): void => {
+      if (gen !== this.sessionGeneration || !this.engine || !this.ui) {
+        return;
+      }
+      const timelineState = this.engine.getTimelineState();
+      this.ui.updateTimeline(timelineState);
+      this.chatHistory?.syncToTimeline(
+        timelineState,
+        this.settings.chatOverlayMaxMessages
+      );
+    };
+
+    this.unsubEngine = [
+      engine.on('loading', (loading) => {
+        ui.setLoading(Boolean(loading));
+      }),
+      engine.on('error', (err) => {
+        ui.setError(
+          typeof err === 'string'
+            ? err
+            : 'Errore di riproduzione dello stream'
+        );
+      }),
+      engine.on('levels', () => {
+        ui.updateLevels(engine.getLevels(), engine.getCurrentLevel());
+      }),
+      engine.on('levelSwitched', () => {
+        ui.updateLevels(engine.getLevels(), engine.getCurrentLevel());
+      }),
+      engine.on('timeline', () => {
+        syncTimelineAndChat();
+      }),
+    ];
+
+    this.uiRefreshTimer = window.setInterval(() => {
+      if (gen !== this.sessionGeneration || !this.engine || !this.ui) {
+        return;
+      }
+      syncTimelineAndChat();
+      if (this.settings.showStats) {
+        this.ui.updateStats(this.engine.getStats());
+      }
+    }, 250);
+
+    ui.setLoading(true);
+    ui.setError(null);
+
+    try {
+      const info = await fetchStream();
+      if (
+        gen !== this.sessionGeneration ||
+        getRouteKey(this.currentRoute) !== expectedKey
+      ) {
+        return;
+      }
+
+      if (info.channelUserId) {
+        this.load7TvEmotes(info.channelUserId, gen);
+      }
+
+      if (route.kind === 'live') {
+        const liveInfo = info as LiveStreamInfo;
+        if (!liveInfo.isLive || !liveInfo.liveMasterPlaylistUrl) {
+          // Channel is offline: restore native Twitch page cleanly (trailers/offline banner)
+          this.teardownSession();
+          return;
+        }
+        this.activeVodId = liveInfo.vodAvailable ? liveInfo.vodId : null;
+        this.activeVodStartEpochMs = liveInfo.vodStartedAtMs ?? 0;
+        engine.load(liveInfo);
+      } else {
+        const vodInfo = info as VodStreamInfo;
+        this.activeVodId = vodInfo.vodId;
+        this.activeVodStartEpochMs = 0;
+        engine.loadVod(vodInfo, route.startSeconds);
+      }
+    } catch (err) {
+      if (
+        gen !== this.sessionGeneration ||
+        getRouteKey(this.currentRoute) !== expectedKey
+      ) {
+        return;
+      }
+      ui.setLoading(false);
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Impossibile caricare lo stream di Twitch.';
+      ui.setError(message);
+    }
+  }
+
+  private showReturnPill(route: Exclude<TwitchRoute, { kind: 'none' }>): void {
+    this.removeReturnPill();
+
+    const stale = document.getElementById('btp-return-pill');
+    stale?.remove();
+
+    const btn = document.createElement('button');
+    btn.id = 'btp-return-pill';
+    btn.type = 'button';
+    btn.title = 'Torna a Better Twitch Player';
+    btn.textContent = '▶ Better Twitch Player';
+
+    const container = findTwitchPlayerContainer();
+    const mountTarget = container ?? document.body;
+    if (!mountTarget) {
+      return;
+    }
+
+    if (container) {
+      if (window.getComputedStyle(container).position === 'static') {
+        container.style.position = 'relative';
+      }
+      btn.style.position = 'absolute';
+      btn.style.top = '12px';
+      btn.style.right = '12px';
+      btn.style.zIndex = '9999';
+    } else {
+      btn.style.position = 'fixed';
+      btn.style.bottom = '20px';
+      btn.style.right = '20px';
+      btn.style.zIndex = '99999';
+    }
+
+    btn.style.background = 'rgba(18, 18, 22, 0.85)';
+    btn.style.color = '#efeff1';
+    btn.style.border = '1px solid rgba(145, 71, 255, 0.75)';
+    btn.style.borderRadius = '999px';
+    btn.style.padding = '6px 12px';
+    btn.style.fontSize = '12px';
+    btn.style.fontWeight = '600';
+    btn.style.fontFamily =
+      'Inter, Roobert, "Helvetica Neue", Helvetica, Arial, sans-serif';
+    btn.style.cursor = 'pointer';
+    btn.style.backdropFilter = 'blur(6px)';
+    btn.style.opacity = '0.75';
+    btn.style.transition = 'opacity 150ms ease, background 150ms ease';
+
+    btn.addEventListener('mouseenter', () => {
+      btn.style.opacity = '1';
+      btn.style.background = '#9147ff';
+    });
+    btn.addEventListener('mouseleave', () => {
+      btn.style.opacity = '0.75';
+      btn.style.background = 'rgba(18, 18, 22, 0.85)';
+    });
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.removeReturnPill();
+      this.nativeFallbackForRoute = false;
+      void this.startRouteSession(route);
+    });
+
+    mountTarget.appendChild(btn);
+    this.returnPillEl = btn;
+  }
+
+  private removeReturnPill(): void {
+    if (this.returnPillEl) {
+      this.returnPillEl.remove();
+      this.returnPillEl = null;
+    }
+  }
+}
+
+async function bootstrap(): Promise<void> {
+  const settings = await loadSettings();
+  const controller = new BetterTwitchController(settings);
+  controller.start();
+}
+
+void bootstrap();

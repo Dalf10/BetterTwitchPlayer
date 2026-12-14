@@ -1,0 +1,632 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_SETTINGS, TWITCH_GQL_ENDPOINT } from '../src/shared/constants';
+import {
+  BACKUP_PLAYER_TYPES,
+  hasStitchedAd,
+  pickBestVariantUrl,
+} from '../src/player/ad-swap';
+import {
+  fetchBackupLivePlaylist,
+  fetchFullVodStreamInfo,
+} from '../src/background/twitch-api';
+import { handleBackgroundRequest } from '../src/background/index';
+
+interface MockGqlRequestBody {
+  query: string;
+  variables: Record<string, unknown>;
+}
+
+const mockHlsInstances: Array<{
+  config: Record<string, unknown>;
+  loadedSource: string | null;
+  destroyed: boolean;
+}> = [];
+
+let mockBaseLoadImpl:
+  | ((
+      context: Record<string, unknown>,
+      config: unknown,
+      callbacks: {
+        onSuccess: (
+          response: { url: string; data: unknown },
+          stats: unknown,
+          ctx: Record<string, unknown>,
+          networkDetails: unknown
+        ) => void;
+      }
+    ) => void)
+  | null = null;
+
+vi.mock('hls.js', () => {
+  class MockBaseLoader {
+    context: unknown = null;
+    stats: unknown = null;
+    load(
+      context: Record<string, unknown>,
+      config: unknown,
+      callbacks: {
+        onSuccess: (
+          response: { url: string; data: unknown },
+          stats: unknown,
+          ctx: Record<string, unknown>,
+          networkDetails: unknown
+        ) => void;
+      }
+    ): void {
+      mockBaseLoadImpl?.(context, config, callbacks);
+    }
+    abort(): void {}
+    destroy(): void {}
+  }
+
+  class MockHls {
+    static DefaultConfig = { loader: MockBaseLoader };
+    static Events = {
+      MANIFEST_PARSED: 'hlsManifestParsed',
+      LEVEL_SWITCHED: 'hlsLevelSwitched',
+      LEVEL_LOADED: 'hlsLevelLoaded',
+      FRAG_BUFFERED: 'hlsFragBuffered',
+      ERROR: 'hlsError',
+    };
+    static ErrorTypes = {
+      MEDIA_ERROR: 'mediaError',
+      NETWORK_ERROR: 'networkError',
+    };
+
+    config: Record<string, unknown>;
+    levels: unknown[] = [];
+    currentLevel = -1;
+    lowLatencyMode = false;
+    liveSyncPosition: number | null = null;
+    bandwidthEstimate = 0;
+    latency = 0;
+    playingDate: Date | null = null;
+    mainForwardBufferInfo: { len: number } | null = null;
+    loadedSource: string | null = null;
+    destroyed = false;
+
+    constructor(config: Record<string, unknown>) {
+      this.config = config;
+      mockHlsInstances.push(this);
+    }
+
+    on(): void {}
+    attachMedia(): void {}
+    loadSource(url: string): void {
+      this.loadedSource = url;
+    }
+    startLoad(): void {}
+    recoverMediaError(): void {}
+    swapAudioCodec(): void {}
+    destroy(): void {
+      this.destroyed = true;
+    }
+  }
+
+  return { default: MockHls };
+});
+
+import { HlsDvrEngine } from '../src/player/hls-dvr-engine';
+
+function makeJsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    statusText: status === 200 ? 'OK' : 'Error',
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function makeTextResponse(
+  text: string,
+  status = 200,
+  statusText = 'OK'
+): Response {
+  return new Response(text, {
+    status,
+    statusText,
+    headers: { 'Content-Type': 'application/vnd.apple.mpegurl' },
+  });
+}
+
+function createMockVideo(): HTMLVideoElement {
+  const listeners = new Map<string, Set<EventListener>>();
+  return {
+    volume: 1,
+    muted: false,
+    paused: false,
+    currentTime: 0,
+    duration: Number.NaN,
+    playbackRate: 1,
+    videoWidth: 1920,
+    videoHeight: 1080,
+    buffered: {
+      length: 0,
+      start: () => 0,
+      end: () => 0,
+    },
+    play: vi.fn().mockResolvedValue(undefined),
+    pause: vi.fn(),
+    addEventListener: (type: string, fn: EventListener) => {
+      let set = listeners.get(type);
+      if (!set) {
+        set = new Set();
+        listeners.set(type, set);
+      }
+      set.add(fn);
+    },
+    removeEventListener: (type: string, fn: EventListener) => {
+      listeners.get(type)?.delete(fn);
+    },
+  } as unknown as HTMLVideoElement;
+}
+
+describe('ad-swap helpers', () => {
+  it('detects stitched ad markers via hasStitchedAd case-insensitively', () => {
+    const withStitchedAdUrl = [
+      '#EXTM3U',
+      '#EXT-X-TARGETDURATION:2',
+      '#EXTINF:2.000,',
+      'https://cdn.example.com/stitched-ad/seg-1.ts',
+    ].join('\n');
+
+    const withTwitchAdTag = [
+      '#EXTM3U',
+      '#EXT-X-TWITCH-AD:DURATION=30',
+      '#EXT-X-X-TV-TWITCH-AD-INFO:ID="ad-1"',
+      '#EXTINF:2.000,',
+      'https://cdn.example.com/seg-1.ts',
+    ].join('\n');
+
+    const withDateRangeAd = [
+      '#EXTM3U',
+      '#EXT-X-DATERANGE:ID="stitched-123",CLASS="twitch-stitched-ad",DURATION=30.0',
+      '#EXTINF:2.000,',
+      'https://cdn.example.com/seg-1.ts',
+    ].join('\n');
+
+    const cleanPlaylist = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:6',
+      '#EXT-X-TARGETDURATION:2',
+      '#EXT-X-MEDIA-SEQUENCE:500',
+      '#EXTINF:2.000,live',
+      'https://video-weaver.example.com/v1/segment/500.ts',
+    ].join('\n');
+
+    expect(hasStitchedAd(withStitchedAdUrl)).toBe(true);
+    expect(hasStitchedAd(withTwitchAdTag)).toBe(true);
+    expect(hasStitchedAd(withDateRangeAd)).toBe(true);
+    expect(hasStitchedAd(cleanPlaylist)).toBe(false);
+    expect(hasStitchedAd('')).toBe(false);
+  });
+
+  it('picks the highest-bandwidth variant URL via pickBestVariantUrl', () => {
+    const master = [
+      '#EXTM3U',
+      '#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720',
+      'https://cdn.example.com/720p.m3u8',
+      '#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=6000000,BANDWIDTH=8500000,RESOLUTION=1920x1080',
+      'https://cdn.example.com/1080p60.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=450000,RESOLUTION=640x360',
+      'https://cdn.example.com/360p.m3u8',
+    ].join('\n');
+
+    expect(pickBestVariantUrl(master)).toBe(
+      'https://cdn.example.com/1080p60.m3u8'
+    );
+
+    const noBandwidthMaster = [
+      '#EXTM3U',
+      '#EXT-X-STREAM-INF:RESOLUTION=1280x720',
+      'https://cdn.example.com/first.m3u8',
+      '#EXT-X-STREAM-INF:RESOLUTION=852x480',
+      'https://cdn.example.com/second.m3u8',
+    ].join('\n');
+
+    expect(pickBestVariantUrl(noBandwidthMaster)).toBe(
+      'https://cdn.example.com/first.m3u8'
+    );
+    expect(pickBestVariantUrl('#EXTM3U\n#EXT-X-VERSION:3')).toBeNull();
+  });
+});
+
+describe('fetchBackupLivePlaylist & fetchFullVodStreamInfo', () => {
+  const fetchMock = vi.fn<typeof fetch>();
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('skips embed when embed has stitched-ad and returns popout when clean', async () => {
+    const requestedPlayerTypes: string[] = [];
+
+    const masterFor = (pt: string) =>
+      [
+        '#EXTM3U',
+        '#EXT-X-STREAM-INF:BANDWIDTH=2000000',
+        `https://variant.example.com/${pt}/720p.m3u8`,
+        '#EXT-X-STREAM-INF:BANDWIDTH=6500000',
+        `https://variant.example.com/${pt}/1080p.m3u8`,
+      ].join('\n');
+
+    const adVariant = [
+      '#EXTM3U',
+      '#EXT-X-DATERANGE:ID="ad",CLASS="twitch-stitched-ad"',
+      '#EXTINF:2.0,',
+      'https://ad.example.com/stitched-ad/seg1.ts',
+    ].join('\n');
+
+    const cleanVariant = [
+      '#EXTM3U',
+      '#EXTINF:2.0,live',
+      'https://clean.example.com/seg100.ts',
+    ].join('\n');
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === TWITCH_GQL_ENDPOINT) {
+        const body = JSON.parse(String(init?.body)) as MockGqlRequestBody;
+        const pt = String(body.variables.playerType);
+        requestedPlayerTypes.push(pt);
+        return makeJsonResponse({
+          data: {
+            streamPlaybackAccessToken: {
+              value: `{"pt":"${pt}"}`,
+              signature: `sig-${pt}`,
+            },
+          },
+        });
+      }
+
+      if (url.startsWith('https://usher.ttvnw.net/api/channel/hls/streamer.m3u8')) {
+        const parsed = new URL(url);
+        const pt = parsed.searchParams.get('player_type') ?? '';
+        return makeTextResponse(masterFor(pt));
+      }
+
+      if (url === 'https://variant.example.com/embed/1080p.m3u8') {
+        return makeTextResponse(adVariant);
+      }
+
+      if (url === 'https://variant.example.com/popout/1080p.m3u8') {
+        return makeTextResponse(cleanVariant);
+      }
+
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const result = await fetchBackupLivePlaylist('Streamer');
+
+    expect(BACKUP_PLAYER_TYPES).toEqual(['embed', 'popout', 'autoplay']);
+    expect(requestedPlayerTypes).toEqual(['embed', 'popout']);
+    expect(result).not.toBeNull();
+    expect(result?.playerType).toBe('popout');
+    expect(result?.variantUrl).toBe('https://variant.example.com/popout/1080p.m3u8');
+    expect(result?.variantText).toBe(cleanVariant);
+    expect(new URL(result!.masterUrl).searchParams.get('player_type')).toBe('popout');
+  });
+
+  it('returns null when all backup playerTypes have ads or fail', async () => {
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === TWITCH_GQL_ENDPOINT) {
+        const body = JSON.parse(String(init?.body)) as MockGqlRequestBody;
+        const pt = String(body.variables.playerType);
+        if (pt === 'embed') {
+          return makeJsonResponse({ errors: [{ message: 'GQL failure' }] });
+        }
+        return makeJsonResponse({
+          data: {
+            streamPlaybackAccessToken: { value: 'tok', signature: 'sig' },
+          },
+        });
+      }
+
+      if (url.startsWith('https://usher.ttvnw.net/api/channel/hls/')) {
+        const pt = new URL(url).searchParams.get('player_type');
+        return makeTextResponse(
+          `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6000000\nhttps://variant.example.com/${pt}.m3u8`
+        );
+      }
+
+      if (url === 'https://variant.example.com/popout.m3u8') {
+        return makeTextResponse('Forbidden', 403, 'Forbidden');
+      }
+
+      if (url === 'https://variant.example.com/autoplay.m3u8') {
+        return makeTextResponse('#EXTM3U\n#X-TV-TWITCH-AD\n#EXTINF:2.0,\nseg.ts');
+      }
+
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const result = await fetchBackupLivePlaylist('streamer');
+    expect(result).toBeNull();
+
+    const bgRes = await handleBackgroundRequest({
+      type: 'FETCH_BACKUP_LIVE_PLAYLIST',
+      channel: 'streamer',
+    });
+    expect(bgRes).toEqual({ ok: true, data: null });
+  });
+
+  it('parses GQL video metadata and VOD playlist in fetchFullVodStreamInfo', async () => {
+    const vodM3u8 =
+      '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6000000\nhttps://vod.example.com/chunked.m3u8';
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === TWITCH_GQL_ENDPOINT) {
+        const body = JSON.parse(String(init?.body)) as MockGqlRequestBody;
+        if (body.query.includes('video(id: $vodID)')) {
+          expect(body.variables).toEqual({ vodID: '22334455' });
+          return makeJsonResponse({
+            data: {
+              video: {
+                id: '22334455',
+                title: 'Grand Finals VOD',
+                lengthSeconds: 7245,
+                owner: { login: 'esl_cs' },
+              },
+            },
+          });
+        }
+        if (body.query.includes('videoPlaybackAccessToken')) {
+          expect(body.variables).toEqual({ vodID: '22334455' });
+          return makeJsonResponse({
+            data: {
+              videoPlaybackAccessToken: {
+                value: '{"vod":"22334455"}',
+                signature: 'vod-sig',
+              },
+            },
+          });
+        }
+      }
+
+      if (url.startsWith('https://usher.ttvnw.net/vod/22334455.m3u8')) {
+        return makeTextResponse(vodM3u8);
+      }
+
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const info = await fetchFullVodStreamInfo('22334455', 'oauth-tok');
+    expect(info.vodId).toBe('22334455');
+    expect(info.title).toBe('Grand Finals VOD');
+    expect(info.channel).toBe('esl_cs');
+    expect(info.lengthSeconds).toBe(7245);
+    expect(info.vodMasterPlaylistUrl).toContain(
+      'https://usher.ttvnw.net/vod/22334455.m3u8'
+    );
+    expect(info.vodMasterPlaylistText).toBe(vodM3u8);
+
+    const bgRes = await handleBackgroundRequest({
+      type: 'FETCH_VOD_STREAM',
+      vodId: '22334455',
+    });
+    expect(bgRes.ok).toBe(true);
+    if (bgRes.ok) {
+      expect((bgRes.data as typeof info).title).toBe('Grand Finals VOD');
+    }
+  });
+
+  it('throws clear error when VOD is not found', async () => {
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === TWITCH_GQL_ENDPOINT) {
+        const body = JSON.parse(String(init?.body)) as MockGqlRequestBody;
+        if (body.query.includes('video(id: $vodID)')) {
+          return makeJsonResponse({ data: { video: null } });
+        }
+        return makeJsonResponse({
+          data: {
+            videoPlaybackAccessToken: { value: 'vtok', signature: 'vsig' },
+          },
+        });
+      }
+      return makeTextResponse('#EXTM3U');
+    });
+
+    await expect(fetchFullVodStreamInfo('999999')).rejects.toThrow(
+      'VOD "999999" not found'
+    );
+  });
+});
+
+describe('HlsDvrEngine standalone VOD & adSwap stats', () => {
+  it('supports loadVod, standalone timeline state, seeking, and goLive no-op', () => {
+    mockHlsInstances.length = 0;
+    const video = createMockVideo();
+    const engine = new HlsDvrEngine(video, { ...DEFAULT_SETTINGS });
+
+    engine.loadVod(
+      {
+        vodId: '555666',
+        title: 'Highlight VOD',
+        channel: 'streamer',
+        lengthSeconds: 1800,
+        vodMasterPlaylistUrl: 'https://usher.ttvnw.net/vod/555666.m3u8',
+        vodMasterPlaylistText: '#EXTM3U',
+      },
+      120
+    );
+
+    expect(mockHlsInstances).toHaveLength(1);
+    expect(mockHlsInstances[0].loadedSource).toBe(
+      'https://usher.ttvnw.net/vod/555666.m3u8'
+    );
+    expect(mockHlsInstances[0].config.startPosition).toBe(120);
+
+    (video as { currentTime: number }).currentTime = 120;
+    const timeline = engine.getTimelineState();
+    expect(timeline).toEqual({
+      mode: 'vod-dvr',
+      isLiveEdge: false,
+      paused: false,
+      currentEpochMs: 120_000,
+      liveEdgeEpochMs: 1_800_000,
+      timelineStartEpochMs: 0,
+      localBufferStartEpochMs: 1_800_000,
+      localBufferEndEpochMs: 1_800_000,
+      vodStartEpochMs: 0,
+      vodAvailable: true,
+      latencySeconds: 0,
+      playbackRate: 1,
+      isStandaloneVod: true,
+    });
+
+    engine.seekToEpochMs(600_000);
+    expect(video.currentTime).toBe(600);
+
+    engine.seekToEpochMs(9_999_000);
+    expect(video.currentTime).toBe(1800);
+
+    engine.seekRelative(-30);
+    expect(video.currentTime).toBe(1770);
+
+    // goLive() must be a safe no-op in standalone VOD mode
+    engine.goLive();
+    expect(engine.getTimelineState().mode).toBe('vod-dvr');
+    expect(engine.getStats().adSwapActive).toBe(false);
+
+    engine.destroy();
+  });
+
+  it('intercepts stitched-ad playlists in live mode, swaps to clean backup, skips ad DVR capture, and restores on clean playlist', async () => {
+    mockHlsInstances.length = 0;
+    const sendMessageMock = vi.fn((req, cb) => {
+      if (req.type === 'FETCH_BACKUP_LIVE_PLAYLIST') {
+        cb({
+          ok: true,
+          data: {
+            playerType: 'popout',
+            masterUrl: 'https://usher.ttvnw.net/api/channel/hls/streamer.m3u8?player_type=popout',
+            variantUrl: 'https://backup.example.com/popout/1080p.m3u8',
+            variantText: '#EXTM3U\n#EXTINF:2.0,\nhttps://backup.example.com/popout/seg-1.ts',
+          },
+        });
+      }
+    });
+    vi.stubGlobal('chrome', {
+      runtime: {
+        sendMessage: sendMessageMock,
+        lastError: undefined,
+      },
+    });
+
+    const video = createMockVideo();
+    const engine = new HlsDvrEngine(video, { ...DEFAULT_SETTINGS, adSwapEnabled: true });
+    engine.setStreamContext('oauth-123', 'av1,h264');
+    engine.load({
+      channel: 'streamer',
+      isLive: true,
+      title: 'Live',
+      broadcastId: 'b1',
+      streamStartedAtMs: Date.now() - 60_000,
+      liveMasterPlaylistUrl: 'https://usher.ttvnw.net/api/channel/hls/streamer.m3u8',
+      liveMasterPlaylistText: '#EXTM3U',
+      vodAvailable: false,
+      vodId: null,
+      vodStartedAtMs: null,
+      vodMasterPlaylistUrl: null,
+      vodMasterPlaylistText: null,
+    });
+
+    const LoaderClass = mockHlsInstances[0].config.loader as {
+      new (cfg: unknown): {
+        load: (
+          ctx: Record<string, unknown>,
+          cfg: unknown,
+          cb: { onSuccess: (res: { url: string; data: unknown }, stats: unknown, ctx: Record<string, unknown>, details: unknown) => void }
+        ) => void;
+      };
+    };
+    const loader = new LoaderClass(mockHlsInstances[0].config);
+
+    // 1. Primary playlist returns stitched ad -> should swap to backup
+    const adPlaylist = '#EXTM3U\n#EXT-X-DATERANGE:ID="ad",CLASS="twitch-stitched-ad"\n#EXTINF:2.0,\nhttps://cdn.example.com/stitched-ad/seg1.ts';
+    mockBaseLoadImpl = (ctx, _cfg, cb) => {
+      if (ctx.type === 'level') {
+        cb.onSuccess({ url: String(ctx.url), data: adPlaylist }, {}, ctx, null);
+      } else if (ctx.type === 'media-fragment') {
+        cb.onSuccess({ url: String(ctx.url), data: new ArrayBuffer(512) }, {}, ctx, null);
+      }
+    };
+
+    const swappedResult = await new Promise<{ url: string; data: unknown }>((resolve) => {
+      loader.load(
+        { type: 'level', url: 'https://primary.example.com/1080p.m3u8' },
+        {},
+        { onSuccess: (res) => resolve(res) }
+      );
+    });
+
+    expect(engine.getStats().adSwapActive).toBe(true);
+    expect(swappedResult).toEqual({
+      url: 'https://backup.example.com/popout/1080p.m3u8',
+      data: '#EXTM3U\n#EXTINF:2.0,\nhttps://backup.example.com/popout/seg-1.ts',
+    });
+    expect(sendMessageMock).toHaveBeenCalledTimes(1);
+
+    // 2. Fragment loaded while adSwapActive is true must NOT be cached into DVR ring buffer
+    await new Promise<void>((resolve) => {
+      loader.load(
+        {
+          type: 'media-fragment',
+          url: 'https://backup.example.com/popout/seg-1.ts',
+          frag: { sn: 1, url: 'https://backup.example.com/popout/seg-1.ts', duration: 2, cc: 0 },
+        },
+        {},
+        { onSuccess: () => resolve() }
+      );
+    });
+    expect(engine.getStats().dvrSegmentsCount).toBe(0);
+
+    // 3. Primary playlist returns clean -> adSwapActive resets to false and segments cache again
+    const cleanPlaylist = '#EXTM3U\n#EXTINF:2.0,\nhttps://primary.example.com/seg-2.ts';
+    mockBaseLoadImpl = (ctx, _cfg, cb) => {
+      if (ctx.type === 'level') {
+        cb.onSuccess({ url: String(ctx.url), data: cleanPlaylist }, {}, ctx, null);
+      } else if (ctx.type === 'media-fragment') {
+        cb.onSuccess({ url: String(ctx.url), data: new ArrayBuffer(512) }, {}, ctx, null);
+      }
+    };
+
+    const restoredResult = await new Promise<{ url: string; data: unknown }>((resolve) => {
+      loader.load(
+        { type: 'level', url: 'https://primary.example.com/1080p.m3u8' },
+        {},
+        { onSuccess: (res) => resolve(res) }
+      );
+    });
+
+    expect(engine.getStats().adSwapActive).toBe(false);
+    expect(restoredResult).toEqual({
+      url: 'https://primary.example.com/1080p.m3u8',
+      data: cleanPlaylist,
+    });
+
+    await new Promise<void>((resolve) => {
+      loader.load(
+        {
+          type: 'media-fragment',
+          url: 'https://primary.example.com/seg-2.ts',
+          frag: { sn: 2, url: 'https://primary.example.com/seg-2.ts', duration: 2, cc: 0 },
+        },
+        {},
+        { onSuccess: () => resolve() }
+      );
+    });
+    expect(engine.getStats().dvrSegmentsCount).toBe(1);
+
+    mockBaseLoadImpl = null;
+    vi.unstubAllGlobals();
+    engine.destroy();
+  });
+});

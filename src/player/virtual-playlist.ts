@@ -1,0 +1,201 @@
+import { DVR_INIT_PREFIX, DVR_SEGMENT_PREFIX } from '../shared/constants';
+import type { SegmentEntry } from './dvr-ring-buffer';
+
+/**
+ * Parsed segment entry extracted from a live HLS media playlist.
+ */
+export interface ParsedMediaSegment {
+  sn: number;
+  url: string;
+  duration: number;
+  programDateTimeMs: number | null;
+  discontinuity: boolean;
+  initSegmentUrl?: string;
+  targetDuration: number;
+}
+
+function resolveUrl(uri: string, baseUrl: string): string {
+  try {
+    return new URL(uri, baseUrl).toString();
+  } catch {
+    return uri;
+  }
+}
+
+function parseExtXMapUri(tagLine: string): string | null {
+  const match = /URI=(?:"([^"]+)"|([^,\s]+))/i.exec(tagLine);
+  if (!match) {
+    return null;
+  }
+  return match[1] ?? match[2] ?? null;
+}
+
+/**
+ * Generate an in-memory HLS media playlist backed by `btp-dvr://` virtual URLs
+ * so hls.js can seek freely across all segments cached in the DVR ring buffer.
+ */
+export function buildVirtualPlaylist(
+  segments: SegmentEntry[],
+  targetDuration?: number,
+  endList = true
+): string {
+  if (segments.length === 0) {
+    const emptyLines = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      `#EXT-X-TARGETDURATION:${Math.max(1, Math.ceil(targetDuration ?? 2))}`,
+      '#EXT-X-MEDIA-SEQUENCE:0',
+      '#EXT-X-PLAYLIST-TYPE:EVENT',
+    ];
+    if (endList) {
+      emptyLines.push('#EXT-X-ENDLIST');
+    }
+    return emptyLines.join('\n');
+  }
+
+  const hasInitSegments = segments.some((seg) => Boolean(seg.initSegmentUrl));
+  const maxSegmentDuration = segments.reduce(
+    (max, seg) => (seg.duration > max ? seg.duration : max),
+    1
+  );
+  const resolvedTargetDuration = Math.max(
+    1,
+    Math.ceil(
+      targetDuration && Number.isFinite(targetDuration) && targetDuration > 0
+        ? targetDuration
+        : maxSegmentDuration
+    )
+  );
+
+  const lines: string[] = [
+    '#EXTM3U',
+    `#EXT-X-VERSION:${hasInitSegments ? 6 : 3}`,
+    `#EXT-X-TARGETDURATION:${resolvedTargetDuration}`,
+    `#EXT-X-MEDIA-SEQUENCE:${segments[0].sn}`,
+    '#EXT-X-PLAYLIST-TYPE:EVENT',
+  ];
+
+  let lastInitUrl: string | undefined;
+
+  for (const seg of segments) {
+    if (seg.discontinuity) {
+      lines.push('#EXT-X-DISCONTINUITY');
+    }
+
+    if (seg.initSegmentUrl && seg.initSegmentUrl !== lastInitUrl) {
+      lines.push(
+        `#EXT-X-MAP:URI="${DVR_INIT_PREFIX}${encodeURIComponent(seg.initSegmentUrl)}"`
+      );
+      lastInitUrl = seg.initSegmentUrl;
+    }
+
+    if (Number.isFinite(seg.programDateTimeMs) && seg.programDateTimeMs > 0) {
+      lines.push(`#EXT-X-PROGRAM-DATE-TIME:${new Date(seg.programDateTimeMs).toISOString()}`);
+    }
+
+    lines.push(`#EXTINF:${seg.duration.toFixed(3)},`);
+    lines.push(`${DVR_SEGMENT_PREFIX}${seg.sn}`);
+  }
+
+  if (endList) {
+    lines.push('#EXT-X-ENDLIST');
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Parse an HLS media playlist into ordered segment metadata with resolved URLs.
+ */
+export function parseMediaPlaylistSegments(
+  m3u8Text: string,
+  baseUrl: string
+): ParsedMediaSegment[] {
+  const lines = m3u8Text.split(/\r?\n/);
+  const result: ParsedMediaSegment[] = [];
+
+  let mediaSequence = 0;
+  let targetDuration = 2;
+  let segmentIndex = 0;
+  let pendingDuration: number | null = null;
+  let pendingDiscontinuity = false;
+  let pendingProgramDateTimeMs: number | null = null;
+  let currentInitSegmentUrl: string | undefined;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      continue;
+    }
+
+    if (line.startsWith('#EXT-X-MEDIA-SEQUENCE:')) {
+      const parsed = Number.parseInt(line.slice('#EXT-X-MEDIA-SEQUENCE:'.length), 10);
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        mediaSequence = parsed;
+      }
+      continue;
+    }
+
+    if (line.startsWith('#EXT-X-TARGETDURATION:')) {
+      const parsed = Number.parseFloat(line.slice('#EXT-X-TARGETDURATION:'.length));
+      if (Number.isFinite(parsed) && parsed > 0) {
+        targetDuration = Math.ceil(parsed);
+      }
+      continue;
+    }
+
+    if (line === '#EXT-X-DISCONTINUITY') {
+      pendingDiscontinuity = true;
+      continue;
+    }
+
+    if (line.startsWith('#EXT-X-PROGRAM-DATE-TIME:')) {
+      const iso = line.slice('#EXT-X-PROGRAM-DATE-TIME:'.length).trim();
+      const timestamp = Date.parse(iso);
+      if (Number.isFinite(timestamp)) {
+        pendingProgramDateTimeMs = timestamp;
+      }
+      continue;
+    }
+
+    if (line.startsWith('#EXT-X-MAP:')) {
+      const rawUri = parseExtXMapUri(line);
+      if (rawUri) {
+        currentInitSegmentUrl = resolveUrl(rawUri, baseUrl);
+      }
+      continue;
+    }
+
+    if (line.startsWith('#EXTINF:')) {
+      const durationText = line.slice('#EXTINF:'.length).split(',')[0];
+      const parsed = Number.parseFloat(durationText);
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        pendingDuration = parsed;
+      }
+      continue;
+    }
+
+    if (line.startsWith('#')) {
+      continue;
+    }
+
+    if (pendingDuration !== null) {
+      result.push({
+        sn: mediaSequence + segmentIndex,
+        url: resolveUrl(line, baseUrl),
+        duration: pendingDuration,
+        programDateTimeMs: pendingProgramDateTimeMs,
+        discontinuity: pendingDiscontinuity,
+        initSegmentUrl: currentInitSegmentUrl,
+        targetDuration,
+      });
+
+      segmentIndex += 1;
+      pendingDuration = null;
+      pendingDiscontinuity = false;
+      pendingProgramDateTimeMs = null;
+    }
+  }
+
+  return result;
+}

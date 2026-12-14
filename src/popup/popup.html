@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Better Twitch Player</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup-root">
+      <header class="popup-header">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <rect x="4" y="6" width="3" height="12" rx="1.2" fill="currentColor" />
+              <path d="M10 6.5L20 12L10 17.5V6.5Z" fill="currentColor" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="brand-title">Better Twitch Player</h1>
+            <p class="brand-subtitle">HLS anti-lag &amp; rewind Live/VOD</p>
+          </div>
+        </div>
+        <span id="version-badge" class="version-badge">v1.0.0</span>
+      </header>
+
+      <section class="card toggle-card">
+        <label class="toggle-row" for="enabled-toggle">
+          <span class="toggle-copy">
+            <span class="toggle-title">Attiva Better Twitch Player</span>
+            <span class="toggle-desc">Sostituisce il player nativo sui canali live</span>
+          </span>
+          <span class="switch">
+            <input id="enabled-toggle" type="checkbox" />
+            <span class="slider" aria-hidden="true"></span>
+          </span>
+        </label>
+      </section>
+
+      <div id="settings-body" class="settings-body">
+        <section class="card">
+          <div class="section-header">
+            <h2 class="section-title">Profilo Buffer</h2>
+            <span class="section-hint">Anti-stutter</span>
+          </div>
+
+          <div class="profile-list" role="radiogroup" aria-label="Profilo Buffer">
+            <label class="profile-card">
+              <input
+                type="radio"
+                name="bufferProfile"
+                value="ultra-low"
+                class="sr-only"
+              />
+              <span class="radio-dot" aria-hidden="true"></span>
+              <span class="profile-info">
+                <span class="profile-top">
+                  <span class="profile-name">Ultra-Low Latency</span>
+                  <span class="latency-pill">~2s</span>
+                </span>
+                <span class="profile-desc">Ideale per interagire in chat</span>
+              </span>
+            </label>
+
+            <label class="profile-card">
+              <input
+                type="radio"
+                name="bufferProfile"
+                value="balanced"
+                class="sr-only"
+              />
+              <span class="radio-dot" aria-hidden="true"></span>
+              <span class="profile-info">
+                <span class="profile-top">
+                  <span class="profile-name">Bilanciato</span>
+                  <span class="latency-pill">~4s</span>
+                </span>
+                <span class="profile-desc">Compromesso tra latenza e stabilità</span>
+              </span>
+            </label>
+
+            <label class="profile-card">
+              <input
+                type="radio"
+                name="bufferProfile"
+                value="smooth"
+                class="sr-only"
+              />
+              <span class="radio-dot" aria-hidden="true"></span>
+              <span class="profile-info">
+                <span class="profile-top">
+                  <span class="profile-name">Smooth Anti-Lag</span>
+                  <span class="badge-recommended">Consigliato</span>
+                  <span class="latency-pill">~6-8s</span>
+                </span>
+                <span class="profile-desc">Elimina micro-stutter e buffering</span>
+              </span>
+            </label>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-header">
+            <h2 class="section-title">Durata DVR Locale</h2>
+            <span id="dvr-ram-badge" class="ram-badge">~225 MB RAM</span>
+          </div>
+          <p class="section-subtitle">
+            Rewind istantaneo in memoria senza ricaricare lo stream
+          </p>
+
+          <div
+            class="dvr-options"
+            role="radiogroup"
+            aria-label="Durata DVR Locale"
+          >
+            <label class="dvr-pill">
+              <input
+                type="radio"
+                name="localDvrMinutes"
+                value="2"
+                class="sr-only"
+              />
+              <span class="dvr-pill-time">2 min</span>
+              <span class="dvr-pill-ram">~90 MB</span>
+            </label>
+            <label class="dvr-pill">
+              <input
+                type="radio"
+                name="localDvrMinutes"
+                value="5"
+                class="sr-only"
+              />
+              <span class="dvr-pill-time">5 min</span>
+              <span class="dvr-pill-ram">~225 MB</span>
+            </label>
+            <label class="dvr-pill">
+              <input
+                type="radio"
+                name="localDvrMinutes"
+                value="10"
+                class="sr-only"
+              />
+              <span class="dvr-pill-time">10 min</span>
+              <span class="dvr-pill-ram">~450 MB</span>
+            </label>
+            <label class="dvr-pill">
+              <input
+                type="radio"
+                name="localDvrMinutes"
+                value="20"
+                class="sr-only"
+              />
+              <span class="dvr-pill-time">20 min</span>
+              <span class="dvr-pill-ram">~900 MB</span>
+            </label>
+          </div>
+        </section>
+
+        <section class="card toggles-stack">
+          <label class="toggle-row" for="vod-rewind-toggle">
+            <span class="toggle-copy">
+              <span class="toggle-title">Rewind lungo via VOD live</span>
+              <span class="toggle-desc">
+                Passa automaticamente al VOD live quando torni indietro oltre il
+                buffer locale
+              </span>
+            </span>
+            <span class="switch">
+              <input id="vod-rewind-toggle" type="checkbox" />
+              <span class="slider" aria-hidden="true"></span>
+            </span>
+          </label>
+
+          <div class="divider"></div>
+
+          <label class="toggle-row" for="ad-swap-toggle">
+            <span class="toggle-copy">
+              <span class="toggle-title">
+                Backup stream anti-ad (stile TwitchAdSolutions)
+              </span>
+              <span class="toggle-desc">
+                Passa automaticamente a uno stream pulito durante le pubblicità
+                integrate
+              </span>
+            </span>
+            <span class="switch">
+              <input id="ad-swap-toggle" type="checkbox" />
+              <span class="slider" aria-hidden="true"></span>
+            </span>
+          </label>
+
+          <div class="divider"></div>
+
+          <label class="toggle-row" for="show-stats-toggle">
+            <span class="toggle-copy">
+              <span class="toggle-title">Mostra statistiche player</span>
+              <span class="toggle-desc">
+                Overlay con latenza, buffer, FPS e bitrate
+              </span>
+            </span>
+            <span class="switch">
+              <input id="show-stats-toggle" type="checkbox" />
+              <span class="slider" aria-hidden="true"></span>
+            </span>
+          </label>
+        </section>
+
+        <section class="card">
+          <div class="section-header">
+            <h2 class="section-title">Chat su schermo</h2>
+            <span class="section-hint">Overlay video</span>
+          </div>
+
+          <div class="chat-form">
+            <div class="field-grid">
+              <label class="field-row" for="chat-style-select">
+                <span class="field-label">Stile</span>
+                <select id="chat-style-select" class="popup-select">
+                  <option value="off">Disattivata</option>
+                  <option value="fade">Dissolvenza</option>
+                  <option value="transparent">Trasparente</option>
+                  <option value="glass">Vetro / Glass</option>
+                  <option value="marquee">Scorrimento (Danmaku)</option>
+                </select>
+              </label>
+
+              <label class="field-row" for="chat-position-select">
+                <span class="field-label">Posizione</span>
+                <select id="chat-position-select" class="popup-select">
+                  <option value="bottom-right">In basso a destra</option>
+                  <option value="bottom-left">In basso a sinistra</option>
+                  <option value="top-right">In alto a destra</option>
+                  <option value="top-left">In alto a sinistra</option>
+                  <option value="right-column">Colonna laterale destra</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="field-row" for="chat-opacity-range">
+              <span class="field-label-row">
+                <span class="field-label">Opacità</span>
+                <span id="chat-opacity-value" class="field-value">45%</span>
+              </span>
+              <input
+                id="chat-opacity-range"
+                class="popup-range"
+                type="range"
+                min="0"
+                max="90"
+                step="1"
+              />
+            </label>
+
+            <label class="field-row" for="chat-fontsize-range">
+              <span class="field-label-row">
+                <span class="field-label">Dimensione testo</span>
+                <span id="chat-fontsize-value" class="field-value">14px</span>
+              </span>
+              <input
+                id="chat-fontsize-range"
+                class="popup-range"
+                type="range"
+                min="12"
+                max="22"
+                step="1"
+              />
+            </label>
+
+            <label class="field-row" for="chat-width-range">
+              <span class="field-label-row">
+                <span class="field-label">Larghezza</span>
+                <span id="chat-width-value" class="field-value">340px</span>
+              </span>
+              <input
+                id="chat-width-range"
+                class="popup-range"
+                type="range"
+                min="240"
+                max="480"
+                step="10"
+              />
+            </label>
+
+            <label class="field-row" for="chat-fade-range">
+              <span class="field-label-row">
+                <span class="field-label">Durata dissolvenza</span>
+                <span id="chat-fade-value" class="field-value">10s</span>
+              </span>
+              <input
+                id="chat-fade-range"
+                class="popup-range"
+                type="range"
+                min="4"
+                max="30"
+                step="1"
+              />
+            </label>
+
+            <label class="field-row" for="chat-maxmsg-range">
+              <span class="field-label-row">
+                <span class="field-label">Messaggi massimi</span>
+                <span id="chat-maxmsg-value" class="field-value">12</span>
+              </span>
+              <input
+                id="chat-maxmsg-range"
+                class="popup-range"
+                type="range"
+                min="5"
+                max="30"
+                step="1"
+              />
+            </label>
+
+            <div class="divider"></div>
+
+            <label class="checkbox-row" for="chat-fullscreen-checkbox">
+              <span class="toggle-title">Solo a schermo intero</span>
+              <input
+                id="chat-fullscreen-checkbox"
+                class="popup-checkbox"
+                type="checkbox"
+              />
+            </label>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-header">
+            <h2 class="section-title">Combinazione di colori</h2>
+            <span class="section-hint">Tema UI</span>
+          </div>
+
+          <div class="theme-grid" role="group" aria-label="Combinazione di colori">
+            <button
+              type="button"
+              class="theme-swatch"
+              data-theme-preset="twitch"
+              aria-pressed="false"
+            >
+              <span
+                class="theme-dot"
+                style="background-color: #9147ff"
+                aria-hidden="true"
+              ></span>
+              <span class="theme-label">Twitch Viola</span>
+            </button>
+
+            <button
+              type="button"
+              class="theme-swatch"
+              data-theme-preset="cyberpunk"
+              aria-pressed="false"
+            >
+              <span
+                class="theme-dot"
+                style="background-color: #00d4ff"
+                aria-hidden="true"
+              ></span>
+              <span class="theme-label">Cyber Neon</span>
+            </button>
+
+            <button
+              type="button"
+              class="theme-swatch"
+              data-theme-preset="crimson"
+              aria-pressed="false"
+            >
+              <span
+                class="theme-dot"
+                style="background-color: #ff3366"
+                aria-hidden="true"
+              ></span>
+              <span class="theme-label">Crimson</span>
+            </button>
+
+            <button
+              type="button"
+              class="theme-swatch"
+              data-theme-preset="emerald"
+              aria-pressed="false"
+            >
+              <span
+                class="theme-dot"
+                style="background-color: #10b981"
+                aria-hidden="true"
+              ></span>
+              <span class="theme-label">Emerald</span>
+            </button>
+
+            <button
+              type="button"
+              class="theme-swatch"
+              data-theme-preset="amber"
+              aria-pressed="false"
+            >
+              <span
+                class="theme-dot"
+                style="background-color: #f59e0b"
+                aria-hidden="true"
+              ></span>
+              <span class="theme-label">Amber Gold</span>
+            </button>
+
+            <button
+              type="button"
+              class="theme-swatch"
+              data-theme-preset="monochrome"
+              aria-pressed="false"
+            >
+              <span
+                class="theme-dot"
+                style="background-color: #e4e4e7"
+                aria-hidden="true"
+              ></span>
+              <span class="theme-label">Minimal Mono</span>
+            </button>
+
+            <div class="theme-custom-row">
+              <button
+                type="button"
+                class="theme-swatch theme-swatch-custom"
+                data-theme-preset="custom"
+                aria-pressed="false"
+              >
+                <span
+                  id="custom-theme-dot"
+                  class="theme-dot"
+                  style="background-color: #9147ff"
+                  aria-hidden="true"
+                ></span>
+                <span class="theme-label">Personalizzato</span>
+              </button>
+              <label
+                class="theme-color-picker"
+                for="custom-accent-color"
+                title="Scegli colore personalizzato"
+              >
+                <input
+                  id="custom-accent-color"
+                  class="theme-color-input"
+                  type="color"
+                  value="#9147ff"
+                  aria-label="Colore personalizzato"
+                />
+                <span id="custom-accent-hex" class="theme-hex">#9147ff</span>
+              </label>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <footer class="popup-footer">
+        <div class="shortcuts-row" aria-label="Scorciatoie da tastiera">
+          <span class="shortcut-chip"><kbd>Spazio</kbd> Pausa</span>
+          <span class="shortcut-chip"><kbd>←/→</kbd> Seek</span>
+          <span class="shortcut-chip"><kbd>F</kbd> Schermo intero</span>
+          <span class="shortcut-chip"><kbd>T</kbd> Teatro</span>
+          <span class="shortcut-chip"><kbd>M</kbd> Muto</span>
+          <span class="shortcut-chip"><kbd>S</kbd> Stats</span>
+        </div>
+        <div
+          id="save-toast"
+          class="save-toast"
+          role="status"
+          aria-live="polite"
+        >
+          <span class="toast-dot" aria-hidden="true"></span>
+          <span>Salvato automaticamente</span>
+        </div>
+      </footer>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
