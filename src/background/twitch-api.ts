@@ -97,6 +97,16 @@ interface VodInfoQueryData {
   } | null;
 }
 
+interface VodViewingHistoryQueryData {
+  video: {
+    self?: {
+      viewingHistory?: {
+        position?: number | null;
+      } | null;
+    } | null;
+  } | null;
+}
+
 interface VodCommentsQueryData {
   video: {
     comments: {
@@ -182,6 +192,18 @@ const VOD_INFO_QUERY = `
       owner {
         id
         login
+      }
+    }
+  }
+`;
+
+const VOD_VIEWING_HISTORY_QUERY = `
+  query BtpVodViewingHistory($vodID: ID!) {
+    video(id: $vodID) {
+      self {
+        viewingHistory {
+          position
+        }
       }
     }
   }
@@ -568,7 +590,38 @@ export async function fetchFullLiveStreamInfo(
 }
 
 /**
- * Fetches standalone VOD metadata and its Usher master playlist in parallel.
+ * Best-effort lookup of the signed-in user's server-side VOD resume position
+ * on Twitch (`video.self.viewingHistory.position`). Returns `null` when
+ * unauthenticated or unavailable, never failing VOD loading.
+ */
+export async function fetchVodViewingHistoryPosition(
+  vodId: string,
+  authToken?: string
+): Promise<number | null> {
+  const normalizedVodId = vodId.trim();
+  if (!normalizedVodId || !authToken?.trim()) {
+    return null;
+  }
+
+  try {
+    const data = await queryTwitchGql<VodViewingHistoryQueryData>(
+      VOD_VIEWING_HISTORY_QUERY,
+      { vodID: normalizedVodId },
+      authToken
+    );
+    const pos = data.video?.self?.viewingHistory?.position;
+    if (typeof pos === 'number' && Number.isFinite(pos) && pos > 0) {
+      return Math.floor(pos);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetches standalone VOD metadata, server-side viewing history position,
+ * and its Usher master playlist in parallel.
  */
 export async function fetchFullVodStreamInfo(
   vodId: string,
@@ -580,13 +633,14 @@ export async function fetchFullVodStreamInfo(
     throw new Error('VOD ID must not be empty');
   }
 
-  const [gqlData, playlist] = await Promise.all([
+  const [gqlData, playlist, resumePositionSeconds] = await Promise.all([
     queryTwitchGql<VodInfoQueryData>(
       VOD_INFO_QUERY,
       { vodID: normalizedVodId },
       authToken
     ),
     fetchVodMasterPlaylist(normalizedVodId, authToken, supportedCodecs),
+    fetchVodViewingHistoryPosition(normalizedVodId, authToken),
   ]);
 
   const video = gqlData.video;
@@ -605,6 +659,7 @@ export async function fetchFullVodStreamInfo(
         ? Math.max(0, video.lengthSeconds)
         : 0,
     seekPreviewsURL: video.seekPreviewsURL ?? null,
+    resumePositionSeconds,
     vodMasterPlaylistUrl: playlist.url,
     vodMasterPlaylistText: playlist.text,
   };

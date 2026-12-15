@@ -83,15 +83,24 @@ export interface PlayerReplacerOptions {
 interface SuppressedVideoState {
   wasMuted: boolean;
   previousVolume: number;
+  previousPreload: HTMLVideoElement['preload'];
   previousOpacity: string;
+  previousVisibility: string;
   previousPointerEvents: string;
   onPlay: () => void;
+  onMediaActivity: () => void;
 }
 
 interface HiddenOverlayState {
   previousOpacity: string;
+  previousVisibility: string;
   previousPointerEvents: string;
 }
+
+const NATIVE_PLAY_PAUSE_BUTTON_SELECTORS = [
+  'button[data-a-target="player-play-pause-button"]',
+  '[data-a-target="player-play-pause-button"]',
+] as const;
 
 export function findTwitchPlayerContainer(): HTMLElement | null {
   for (const selector of PLAYER_CONTAINER_SELECTORS) {
@@ -125,6 +134,7 @@ export class PlayerReplacer {
   private retryTimer: number | null = null;
   private timeoutTimer: number | null = null;
   private theaterCheckTimer: number | null = null;
+  private lastNativePauseClickAtMs = 0;
 
   private readonly onWindowResize = (): void => {
     this.syncHostBounds();
@@ -338,9 +348,13 @@ export class PlayerReplacer {
 
     for (const [video, state] of this.suppressedVideos.entries()) {
       video.removeEventListener('play', state.onPlay);
+      video.removeEventListener('loadstart', state.onMediaActivity);
+      video.removeEventListener('loadedmetadata', state.onMediaActivity);
       video.muted = state.wasMuted;
       video.volume = state.previousVolume;
+      video.preload = state.previousPreload;
       video.style.opacity = state.previousOpacity;
+      video.style.visibility = state.previousVisibility;
       video.style.pointerEvents = state.previousPointerEvents;
       video.removeAttribute(SUPPRESSED_ATTR);
       video.play().catch(() => {});
@@ -349,10 +363,13 @@ export class PlayerReplacer {
 
     for (const [overlay, state] of this.hiddenOverlays.entries()) {
       overlay.style.opacity = state.previousOpacity;
+      overlay.style.visibility = state.previousVisibility;
       overlay.style.pointerEvents = state.previousPointerEvents;
       overlay.removeAttribute(HIDDEN_OVERLAY_ATTR);
     }
     this.hiddenOverlays.clear();
+
+    this.resumeNativeTwitchController(this.containerEl);
 
     if (this.containerEl && this.originalContainerPosition !== null) {
       this.containerEl.style.position = this.originalContainerPosition;
@@ -625,6 +642,8 @@ export class PlayerReplacer {
   }
 
   private neutralizeContainerContents(container: HTMLElement): void {
+    this.pauseNativeTwitchController(container);
+
     const videos = container.querySelectorAll('video');
     for (const video of videos) {
       if (this.hostEl && this.hostEl.contains(video)) {
@@ -647,25 +666,127 @@ export class PlayerReplacer {
     }
   }
 
+  private findNativePlayPauseButton(
+    container: HTMLElement | null
+  ): HTMLButtonElement | null {
+    const scope: ParentNode = container ?? document;
+    for (const selector of NATIVE_PLAY_PAUSE_BUTTON_SELECTORS) {
+      const btn = scope.querySelector<HTMLButtonElement>(selector);
+      if (btn && (!this.hostEl || !this.hostEl.contains(btn))) {
+        return btn;
+      }
+    }
+    return null;
+  }
+
+  private pauseNativeTwitchController(container: HTMLElement | null): void {
+    const now = Date.now();
+    if (now - this.lastNativePauseClickAtMs < 400) {
+      return;
+    }
+    const btn = this.findNativePlayPauseButton(container);
+    if (!btn) {
+      return;
+    }
+    const playerState = btn.getAttribute('data-a-player-state')?.toLowerCase();
+    const ariaLabel = btn.getAttribute('aria-label')?.toLowerCase() ?? '';
+    const isPlaying =
+      playerState === 'playing' ||
+      (!playerState && (ariaLabel.includes('pausa') || ariaLabel.includes('pause')));
+    if (isPlaying) {
+      this.lastNativePauseClickAtMs = now;
+      try {
+        btn.click();
+      } catch {
+        // Ignore click failures on detached native controls.
+      }
+    }
+  }
+
+  private resumeNativeTwitchController(container: HTMLElement | null): void {
+    const btn = this.findNativePlayPauseButton(container);
+    if (!btn) {
+      return;
+    }
+    const playerState = btn.getAttribute('data-a-player-state')?.toLowerCase();
+    const ariaLabel = btn.getAttribute('aria-label')?.toLowerCase() ?? '';
+    const isPaused =
+      playerState === 'paused' ||
+      (!playerState && (ariaLabel.includes('riproduci') || ariaLabel.includes('play')));
+    if (isPaused) {
+      try {
+        btn.click();
+      } catch {
+        // Ignore click failures on detached native controls.
+      }
+    }
+  }
+
+  private detachVideoMedia(video: HTMLVideoElement): void {
+    const hasSrc = Boolean(video.getAttribute('src'));
+    const hasSrcObject =
+      'srcObject' in video &&
+      (video as HTMLVideoElement & { srcObject: MediaProvider | null }).srcObject !== null;
+    if (!hasSrc && !hasSrcObject) {
+      return;
+    }
+    try {
+      video.pause();
+    } catch {
+      // Ignore pause errors if media element is not ready.
+    }
+    try {
+      if (hasSrc) {
+        video.removeAttribute('src');
+      }
+      if (hasSrcObject) {
+        (video as HTMLVideoElement & { srcObject: MediaProvider | null }).srcObject = null;
+      }
+      if (typeof video.load === 'function') {
+        video.load();
+      }
+    } catch {
+      // Ignore load/detach errors in restricted or synthetic DOM environments.
+    }
+  }
+
   private suppressVideo(video: HTMLVideoElement): void {
     if (!this.suppressedVideos.has(video)) {
       const onPlay = (): void => {
+        if (this.destroyed) {
+          return;
+        }
+        this.pauseNativeTwitchController(this.containerEl);
         try {
           video.pause();
         } catch {
           // Ignore pause failures on detached media elements.
         }
+        this.detachVideoMedia(video);
+      };
+
+      const onMediaActivity = (): void => {
+        if (this.destroyed) {
+          return;
+        }
+        this.pauseNativeTwitchController(this.containerEl);
+        this.detachVideoMedia(video);
       };
 
       this.suppressedVideos.set(video, {
         wasMuted: video.muted,
         previousVolume: video.volume,
+        previousPreload: video.preload,
         previousOpacity: video.style.opacity,
+        previousVisibility: video.style.visibility,
         previousPointerEvents: video.style.pointerEvents,
         onPlay,
+        onMediaActivity,
       });
 
       video.addEventListener('play', onPlay);
+      video.addEventListener('loadstart', onMediaActivity);
+      video.addEventListener('loadedmetadata', onMediaActivity);
     }
 
     try {
@@ -675,7 +796,10 @@ export class PlayerReplacer {
     }
     video.muted = true;
     video.volume = 0;
+    video.preload = 'none';
+    this.detachVideoMedia(video);
     video.style.opacity = '0';
+    video.style.visibility = 'hidden';
     video.style.pointerEvents = 'none';
     video.setAttribute(SUPPRESSED_ATTR, 'true');
   }
@@ -684,10 +808,12 @@ export class PlayerReplacer {
     if (!this.hiddenOverlays.has(element)) {
       this.hiddenOverlays.set(element, {
         previousOpacity: element.style.opacity,
+        previousVisibility: element.style.visibility,
         previousPointerEvents: element.style.pointerEvents,
       });
     }
     element.style.opacity = '0';
+    element.style.visibility = 'hidden';
     element.style.pointerEvents = 'none';
     element.setAttribute(HIDDEN_OVERLAY_ATTR, 'true');
   }

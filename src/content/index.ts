@@ -4,6 +4,11 @@ import {
   TimelinePreviewProvider,
 } from '../player/storyboard-preview';
 import { loadSettings, onSettingsChanged, saveSettings } from '../shared/settings';
+import {
+  loadVodProgressRecord,
+  resolveVodStartSeconds,
+  saveVodProgress,
+} from '../shared/vod-progress';
 import type {
   BackgroundRequest,
   BackgroundResponse,
@@ -104,8 +109,12 @@ class BetterTwitchController {
 
   private activeVodId: string | null = null;
   private activeVodStartEpochMs = 0;
+  private activeVodDurationSeconds = 0;
+  private activeVodTwitchBookmarkSeconds: number | null = null;
+  private lastVodProgressSaveAtMs = 0;
   private isStandaloneVodSession = false;
   private activeAuthToken: string | undefined = undefined;
+  private nativeRecoveryTimer: number | null = null;
 
   private readonly seenChatIds = new Set<string>();
   private readonly recentChatSignatures = new Map<string, number>();
@@ -114,12 +123,27 @@ class BetterTwitchController {
   private uiRefreshTimer: number | null = null;
   private unwatchNavigation: (() => void) | null = null;
   private unwatchSettings: (() => void) | null = null;
+  private readonly onPageUnload = (): void => {
+    this.persistActiveVodProgress(true);
+  };
+  private readonly onVisibilityChange = (): void => {
+    if (document.visibilityState === 'hidden') {
+      this.persistActiveVodProgress(true);
+    }
+  };
+  private readonly onVodVideoCheckpoint = (): void => {
+    this.persistActiveVodProgress(true);
+  };
 
   constructor(initialSettings: PlayerSettings) {
     this.settings = initialSettings;
   }
 
   public start(): void {
+    window.addEventListener('pagehide', this.onPageUnload);
+    window.addEventListener('beforeunload', this.onPageUnload);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+
     this.unwatchSettings = onSettingsChanged((nextSettings) => {
       this.handleSettingsChange(nextSettings);
     });
@@ -130,12 +154,52 @@ class BetterTwitchController {
   }
 
   public destroy(): void {
+    window.removeEventListener('pagehide', this.onPageUnload);
+    window.removeEventListener('beforeunload', this.onPageUnload);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    this.clearNativeRecoveryTimer();
     this.removeReturnPill();
     this.teardownSession();
     this.unwatchNavigation?.();
     this.unwatchNavigation = null;
     this.unwatchSettings?.();
     this.unwatchSettings = null;
+  }
+
+  private clearNativeRecoveryTimer(): void {
+    if (this.nativeRecoveryTimer !== null) {
+      window.clearTimeout(this.nativeRecoveryTimer);
+      this.nativeRecoveryTimer = null;
+    }
+  }
+
+  private persistActiveVodProgress(force = false): void {
+    if (!this.isStandaloneVodSession || !this.activeVodId || !this.engine) {
+      return;
+    }
+    const now = Date.now();
+    if (!force && now - this.lastVodProgressSaveAtMs < 4000) {
+      return;
+    }
+    const video = this.ui?.getVideoElement();
+    const seconds =
+      video && Number.isFinite(video.currentTime) && video.currentTime > 0
+        ? video.currentTime
+        : this.engine.getTimelineState().currentEpochMs / 1000;
+    if (!Number.isFinite(seconds) || seconds <= 0) {
+      return;
+    }
+    const duration =
+      video && Number.isFinite(video.duration) && video.duration > 0
+        ? video.duration
+        : this.activeVodDurationSeconds;
+    this.lastVodProgressSaveAtMs = now;
+    saveVodProgress(
+      this.activeVodId,
+      seconds,
+      duration,
+      this.activeVodTwitchBookmarkSeconds
+    );
   }
 
   private applySettingsToActiveSession(nextSettings: PlayerSettings): void {
@@ -167,22 +231,41 @@ class BetterTwitchController {
   }
 
   private handleRouteChange(route: TwitchRoute): void {
-    if (getRouteKey(route) === getRouteKey(this.currentRoute)) {
+    const nextKey = getRouteKey(route);
+    if (nextKey === getRouteKey(this.currentRoute)) {
       return;
     }
 
+    this.clearNativeRecoveryTimer();
     this.currentRoute = route;
     this.nativeFallbackForRoute = false;
     this.removeReturnPill();
     this.teardownSession();
 
     if (route.kind !== 'none' && this.settings.enabled) {
+      try {
+        if (sessionStorage.getItem('btp_native_fallback_route') === nextKey) {
+          sessionStorage.removeItem('btp_native_fallback_route');
+          this.nativeFallbackForRoute = true;
+          this.showReturnPill(route);
+          return;
+        }
+      } catch {
+        // Ignore sessionStorage restrictions.
+      }
       void this.startRouteSession(route);
     }
   }
 
   private teardownSession(): void {
+    this.persistActiveVodProgress(true);
     this.sessionGeneration++;
+
+    const activeVideo = this.ui?.getVideoElement();
+    if (activeVideo) {
+      activeVideo.removeEventListener('pause', this.onVodVideoCheckpoint);
+      activeVideo.removeEventListener('seeked', this.onVodVideoCheckpoint);
+    }
 
     if (this.uiRefreshTimer !== null) {
       window.clearInterval(this.uiRefreshTimer);
@@ -437,9 +520,65 @@ class BetterTwitchController {
           this.replacer?.triggerTwitchTheaterMode();
         },
         onRestoreNative: () => {
+          const currentVodSeconds =
+            this.isStandaloneVodSession && this.ui
+              ? Math.floor(
+                  Number.isFinite(this.ui.getVideoElement().currentTime) &&
+                    this.ui.getVideoElement().currentTime > 0
+                    ? this.ui.getVideoElement().currentTime
+                    : (this.engine?.getTimelineState().currentEpochMs ?? 0) / 1000
+                )
+              : 0;
+          this.persistActiveVodProgress(true);
           this.nativeFallbackForRoute = true;
           this.teardownSession();
           this.showReturnPill(route);
+          this.clearNativeRecoveryTimer();
+          this.nativeRecoveryTimer = window.setTimeout(() => {
+            this.nativeRecoveryTimer = null;
+            if (
+              !this.nativeFallbackForRoute ||
+              getRouteKey(this.currentRoute) !== expectedKey
+            ) {
+              return;
+            }
+            const container = findTwitchPlayerContainer();
+            const nativeVideo = container?.querySelector<HTMLVideoElement>('video');
+            if (
+              nativeVideo &&
+              !nativeVideo.currentSrc &&
+              !nativeVideo.getAttribute('src') &&
+              nativeVideo.readyState === 0
+            ) {
+              try {
+                sessionStorage.setItem('btp_native_fallback_route', expectedKey);
+              } catch {
+                // Ignore sessionStorage errors.
+              }
+              if (route.kind === 'vod' && currentVodSeconds >= 5) {
+                try {
+                  const targetUrl = new URL(window.location.href);
+                  targetUrl.searchParams.set('t', `${currentVodSeconds}s`);
+                  window.location.replace(targetUrl.toString());
+                  return;
+                } catch {
+                  // Fall through to plain reload.
+                }
+              }
+              window.location.reload();
+            } else if (
+              nativeVideo &&
+              route.kind === 'vod' &&
+              currentVodSeconds >= 5 &&
+              Math.abs(nativeVideo.currentTime - currentVodSeconds) >= 3
+            ) {
+              try {
+                nativeVideo.currentTime = currentVodSeconds;
+              } catch {
+                // Ignore seek error on unready native video.
+              }
+            }
+          }, 600);
         },
         onRetry: () => {
           if (getRouteKey(this.currentRoute) === expectedKey) {
@@ -636,7 +775,7 @@ class BetterTwitchController {
       const timelineState = syncTimelineAndChat();
       if (timelineState) {
         if (this.isStandaloneVodSession) {
-          this.replacer?.syncSuppressedVideoTime(timelineState.currentEpochMs / 1000);
+          this.persistActiveVodProgress(false);
         } else {
           this.previewProvider?.captureLiveSnapshot(
             this.ui.getVideoElement(),
@@ -703,8 +842,30 @@ class BetterTwitchController {
         const vodInfo = info as VodStreamInfo;
         this.activeVodId = vodInfo.vodId;
         this.activeVodStartEpochMs = 0;
+        this.activeVodDurationSeconds = vodInfo.lengthSeconds;
+        this.activeVodTwitchBookmarkSeconds = vodInfo.resumePositionSeconds ?? null;
+        this.lastVodProgressSaveAtMs = 0;
+        const videoEl = ui.getVideoElement();
+        videoEl.addEventListener('pause', this.onVodVideoCheckpoint);
+        videoEl.addEventListener('seeked', this.onVodVideoCheckpoint);
         this.previewProvider?.setVodMasterPlaylist(vodInfo.vodMasterPlaylistText);
-        engine.loadVod(vodInfo, route.startSeconds);
+
+        const localRecord = await loadVodProgressRecord(vodInfo.vodId);
+        if (
+          gen !== this.sessionGeneration ||
+          getRouteKey(this.currentRoute) !== expectedKey
+        ) {
+          return;
+        }
+        const startSeconds = resolveVodStartSeconds({
+          urlStartSeconds: route.startSeconds,
+          localSavedSeconds: localRecord?.seconds ?? 0,
+          lastKnownTwitchBookmarkSeconds:
+            localRecord?.lastTwitchBookmarkSeconds ?? null,
+          twitchBookmarkSeconds: vodInfo.resumePositionSeconds ?? null,
+          vodLengthSeconds: vodInfo.lengthSeconds,
+        });
+        engine.loadVod(vodInfo, startSeconds);
       }
     } catch (err) {
       if (
@@ -805,9 +966,31 @@ class BetterTwitchController {
     });
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      this.clearNativeRecoveryTimer();
+      let nextRoute: Exclude<TwitchRoute, { kind: 'none' }> = route;
+      if (route.kind === 'vod') {
+        const nativeContainer = findTwitchPlayerContainer();
+        const nativeVideo = nativeContainer?.querySelector<HTMLVideoElement>('video');
+        if (
+          nativeVideo &&
+          Number.isFinite(nativeVideo.currentTime) &&
+          nativeVideo.currentTime >= 5
+        ) {
+          const nativeSeconds = Math.floor(nativeVideo.currentTime);
+          saveVodProgress(
+            route.vodId,
+            nativeSeconds,
+            Number.isFinite(nativeVideo.duration) ? nativeVideo.duration : 0
+          );
+          nextRoute = { ...route, startSeconds: nativeSeconds };
+        } else {
+          // Clear any stale ?t= param so BTP uses fresh saved progress + Twitch bookmark
+          nextRoute = { ...route, startSeconds: 0 };
+        }
+      }
       this.removeReturnPill();
       this.nativeFallbackForRoute = false;
-      void this.startRouteSession(route);
+      void this.startRouteSession(nextRoute);
     });
 
     mountTarget.appendChild(btn);

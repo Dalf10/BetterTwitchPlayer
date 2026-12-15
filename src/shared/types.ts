@@ -79,6 +79,7 @@ export interface VodStreamInfo {
   channelUserId?: string | null;
   lengthSeconds: number;
   seekPreviewsURL?: string | null;
+  resumePositionSeconds?: number | null;
   vodMasterPlaylistUrl: string;
   vodMasterPlaylistText: string;
 }
