@@ -36,11 +36,13 @@ import type {
 } from '../shared/types';
 import type { BackupLivePlaylistResult } from '../background/twitch-api';
 import { hasStitchedAd } from './ad-swap';
+import { prepareUltraLowStart } from './ultra-low-start';
 import { DvrRingBuffer, type SegmentEntry } from './dvr-ring-buffer';
 import {
   buildVirtualPlaylist,
   normalizeTwitchTargetDuration,
   parseMediaPlaylistSegments,
+  promoteTwitchPrefetch,
 } from './virtual-playlist';
 
 export type EngineEvent =
@@ -425,7 +427,7 @@ export function buildHlsSessionConfig(
     maxLoadingDelay: 4,
     capLevelToPlayerSize: false,
     lowLatencyMode: isLive ? profile.lowLatencyMode : false,
-    progressive: false,
+    progressive: isLive && profile.lowLatencyMode && canStreamProgressively(),
     maxLiveSyncPlaybackRate: isLive ? profile.maxLiveSyncPlaybackRate : 1,
     liveDurationInfinity: false,
     maxBufferLength: profile.maxBufferLength,
@@ -586,6 +588,7 @@ export class HlsDvrEngine {
   private settings: PlayerSettings;
   private readonly ringBuffer: DvrRingBuffer;
   private hls: Hls | null = null;
+  private initialStart: ReturnType<typeof prepareUltraLowStart> | null = null;
   private streamInfo: LiveStreamInfo | null = null;
   private mode: PlaybackMode = 'live';
   private desiredLevelIndex = -1;
@@ -618,6 +621,8 @@ export class HlsDvrEngine {
   private currentSourceUrl: string | null = null;
   private isFmp4LiveStream = false;
   private disablePrefetchForSession = false;
+  private sessionUsesProgressiveLoader = false;
+  private lastPromotedPrefetchUrl: string | null = null;
   private levelParsingRecoveryCount = 0;
   private highForwardBufferTicks = 0;
   private lastUltraLowSnapAtMs = 0;
@@ -723,6 +728,7 @@ export class HlsDvrEngine {
     this.networkRetryCount = 0;
     this.isFmp4LiveStream = false;
     this.disablePrefetchForSession = false;
+    this.lastPromotedPrefetchUrl = null;
     this.levelParsingRecoveryCount = 0;
     this.highForwardBufferTicks = 0;
     this.lastUltraLowSnapAtMs = 0;
@@ -739,7 +745,7 @@ export class HlsDvrEngine {
 
     this.setMode('live');
     this.emit('loading', true);
-    this.startHlsSession(streamInfo.liveMasterPlaylistUrl, 'live', -1);
+    this.startHlsSession(streamInfo.liveMasterPlaylistUrl, 'live', -1, true);
   }
 
   /**
@@ -771,6 +777,7 @@ export class HlsDvrEngine {
     this.networkRetryCount = 0;
     this.isFmp4LiveStream = false;
     this.disablePrefetchForSession = false;
+    this.lastPromotedPrefetchUrl = null;
     this.levelParsingRecoveryCount = 0;
     this.highForwardBufferTicks = 0;
     this.lastUltraLowSnapAtMs = 0;
@@ -987,6 +994,18 @@ export class HlsDvrEngine {
   setBufferProfile(profile: BufferProfile): void {
     this.settings.bufferProfile = profile;
     if (!this.hls || this.mode !== 'live') {
+      return;
+    }
+
+    const nextUsesProgressive =
+      BUFFER_PROFILES[profile].lowLatencyMode && canStreamProgressively();
+    if (
+      nextUsesProgressive !== this.sessionUsesProgressiveLoader &&
+      this.currentSourceUrl &&
+      !this.video.paused &&
+      this.pausedLiveEpochMs === null
+    ) {
+      this.restartCurrentSession(false);
       return;
     }
 
@@ -1428,7 +1447,8 @@ export class HlsDvrEngine {
   private startHlsSession(
     sourceUrl: string,
     mode: PlaybackMode,
-    startPosition: number
+    startPosition: number,
+    initialLiveLoad = false
   ): void {
     this.destroyHlsInstance();
     this.currentSourceUrl = sourceUrl;
@@ -1438,6 +1458,8 @@ export class HlsDvrEngine {
     this.lastUltraLowSnapAtMs = Date.now();
 
     const baseConfig = buildHlsSessionConfig(mode, this.settings, startPosition);
+    this.sessionUsesProgressiveLoader =
+      Boolean(baseConfig.progressive) && canStreamProgressively();
     const config: Partial<HlsConfig> = {
       ...baseConfig,
       startLevel: this.desiredLevelIndex,
@@ -1457,6 +1479,17 @@ export class HlsDvrEngine {
       return;
     }
     this.hls = hls;
+    if (initialLiveLoad && mode === 'live' && this.settings.bufferProfile === 'ultra-low') {
+      this.initialStart = prepareUltraLowStart(
+        this.video,
+        hls,
+        () => this.settings.bufferProfile === 'ultra-low' &&
+          this.userPlaybackRate === 1 && !this.adSwapActive,
+        () => this.emit('loading', false)
+      );
+      // A progressive fragment may be playable well before FRAG_BUFFERED.
+      hls.on(Hls.Events.BUFFER_APPENDED, this.initialStart.check);
+    }
 
     hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
       if (this.destroyed || this.hls !== hls) {
@@ -1469,8 +1502,10 @@ export class HlsDvrEngine {
         this.video.playbackRate = this.userPlaybackRate;
       }
       this.emit('levels', this.getLevels());
-      this.emit('loading', false);
-      this.video.play().catch(() => {});
+      if (!this.initialStart?.pending) {
+        this.emit('loading', false);
+        this.video.play().catch(() => {});
+      }
       this.emitTimeline();
     });
 
@@ -1521,7 +1556,10 @@ export class HlsDvrEngine {
       }
       this.levelParsingRecoveryCount = 0;
       this.pendingTargetEpochMs = null;
-      this.emit('loading', false);
+      this.initialStart?.check();
+      if (!this.initialStart?.pending) {
+        this.emit('loading', false);
+      }
       this.emitTimeline();
     });
 
@@ -1618,7 +1656,22 @@ export class HlsDvrEngine {
               engine.adSwapRecoveryCount = 0;
               engine.backupVariantUrl = null;
 
-              const normalizedText = normalizeTwitchTargetDuration(playlistText);
+              const withPrefetch =
+                engine.settings.bufferProfile === 'ultra-low' &&
+                !engine.disablePrefetchForSession
+                  ? promoteTwitchPrefetch(playlistText)
+                  : playlistText;
+              if (withPrefetch !== playlistText) {
+                const prefetchMatch = playlistText.match(
+                  /^#EXT-X-TWITCH-PREFETCH:(.+)$/m
+                );
+                engine.lastPromotedPrefetchUrl = prefetchMatch
+                  ? prefetchMatch[1].trim()
+                  : null;
+              } else {
+                engine.lastPromotedPrefetchUrl = null;
+              }
+              const normalizedText = normalizeTwitchTargetDuration(withPrefetch);
               const normalizedResponse =
                 normalizedText !== playlistText
                   ? { ...response, data: normalizedText }
@@ -2154,9 +2207,15 @@ export class HlsDvrEngine {
 
     if (
       this.mode === 'live' &&
+      this.settings.bufferProfile === 'ultra-low' &&
       !this.disablePrefetchForSession &&
       (data.details === Hls.ErrorDetails.FRAG_PARSING_ERROR ||
-        data.details === Hls.ErrorDetails.LEVEL_PARSING_ERROR)
+        data.details === Hls.ErrorDetails.LEVEL_PARSING_ERROR ||
+        (data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR &&
+          Boolean(
+            this.lastPromotedPrefetchUrl &&
+              data.frag?.url === this.lastPromotedPrefetchUrl
+          )))
     ) {
       this.disablePrefetchForSession = true;
     }
@@ -2277,6 +2336,7 @@ export class HlsDvrEngine {
         ? rawMessage
         : data.details || 'Errore HLS';
 
+    this.initialStart?.cancel();
     this.emit('loading', false);
     this.emit('error', {
       message: safeMessage,
@@ -2691,6 +2751,8 @@ export class HlsDvrEngine {
   }
 
   private destroyHlsInstance(): void {
+    this.initialStart?.cancel();
+    this.initialStart = null;
     if (this.hls) {
       this.hls.destroy();
       this.hls = null;

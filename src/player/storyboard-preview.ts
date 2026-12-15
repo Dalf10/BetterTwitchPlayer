@@ -668,7 +668,7 @@ export class TimelinePreviewProvider {
   private vodScrubber: VodFrameScrubber | null = null;
   private onFrameReady: (() => void) | null = null;
   private snapshots: Array<{ epochMs: number; url: string }> = [];
-  private lastCaptureAtMs = 0;
+  private lastCaptureAtMs = Date.now();
   private canvas: HTMLCanvasElement | null = null;
 
   public setStoryboard(spec: StoryboardSpec | null): void {

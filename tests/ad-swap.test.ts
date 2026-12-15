@@ -66,6 +66,7 @@ vi.mock('hls.js', () => {
       MANIFEST_PARSED: 'hlsManifestParsed',
       LEVEL_SWITCHED: 'hlsLevelSwitched',
       LEVEL_LOADED: 'hlsLevelLoaded',
+      BUFFER_APPENDED: 'hlsBufferAppended',
       FRAG_BUFFERED: 'hlsFragBuffered',
       ERROR: 'hlsError',
     };
@@ -150,6 +151,7 @@ function makeTextResponse(
 function createMockVideo(): HTMLVideoElement {
   const listeners = new Map<string, Set<EventListener>>();
   return {
+    style: { opacity: '' },
     volume: 1,
     muted: false,
     paused: false,
@@ -872,7 +874,43 @@ describe('HlsDvrEngine standalone VOD & adSwap stats', () => {
     engine.destroy();
   });
 
-  it('passes live prefetch playlists untouched in ultra-low mode and restarts cleanly on levelParsingError without dropping quality', async () => {
+  it.each(['ultra-low', 'balanced', 'smooth'] as const)(
+    'only defers the initial play for ultra-low (%s)',
+    async (bufferProfile) => {
+      mockHlsInstances.length = 0;
+      const video = createMockVideo();
+      Object.assign(video, { paused: true, readyState: 0, autoplay: true });
+      const engine = new HlsDvrEngine(video, { ...DEFAULT_SETTINGS, bufferProfile });
+      try {
+        engine.load({
+          channel: 'streamer', isLive: true, title: 'Live', broadcastId: 'b1',
+          streamStartedAtMs: Date.now() - 60_000,
+          liveMasterPlaylistUrl: 'https://cdn.example.com/live.m3u8',
+          liveMasterPlaylistText: '#EXTM3U', vodAvailable: false, vodId: null,
+          vodStartedAtMs: null, vodMasterPlaylistUrl: null, vodMasterPlaylistText: null,
+        });
+        const hls = mockHlsInstances[0];
+        hls.emitEvent('hlsManifestParsed', { levels: [] });
+        const ultra = bufferProfile === 'ultra-low';
+        expect(video.play).toHaveBeenCalledTimes(ultra ? 0 : 1);
+        Object.assign(video, {
+          readyState: 3, currentTime: 19.5,
+          buffered: { length: 1, start: () => 18, end: () => 22.5 },
+        });
+        Object.assign(hls, { hasEnoughToStart: true, liveSyncPosition: 21.5 });
+        hls.emitEvent('hlsBufferAppended', {});
+        await Promise.resolve();
+        hls.emitEvent('hlsFragBuffered', {});
+        expect(video.play).toHaveBeenCalledTimes(1);
+        expect(video.currentTime).toBe(ultra ? 21.5 : 19.5);
+        expect(video.style.opacity).toBe('');
+      } finally {
+        engine.destroy();
+      }
+    }
+  );
+
+  it('promotes live prefetch in ultra-low mode and restarts cleanly on levelParsingError without dropping quality', async () => {
     mockHlsInstances.length = 0;
     const video = createMockVideo();
     const engine = new HlsDvrEngine(video, {
@@ -918,7 +956,7 @@ describe('HlsDvrEngine standalone VOD & adSwap stats', () => {
       cb.onSuccess({ url: String(ctx.url), data: prefetchPlaylist }, {}, ctx, null);
     };
 
-    // Live playlists with EXT-X-TWITCH-PREFETCH are never mutated in ultra-low mode
+    // Live playlists with EXT-X-TWITCH-PREFETCH promote the first prefetch segment in ultra-low mode
     const loader1 = new (mockHlsInstances[0].config.pLoader as MockLoaderCtor)(
       mockHlsInstances[0].config
     );
@@ -929,9 +967,10 @@ describe('HlsDvrEngine standalone VOD & adSwap stats', () => {
         { onSuccess: (res) => resolve(res) }
       );
     });
-    expect(res1.data).toBe(prefetchPlaylist);
+    expect(String(res1.data)).toContain('#EXTINF:2.000,\nhttps://cdn.example.com/seg-101.ts');
+    expect(String(res1.data)).not.toContain('#EXT-X-TWITCH-PREFETCH:');
 
-    // Trigger fatal levelParsingError in ultra-low mode -> restarts session cleanly without emitting error
+    // Trigger fatal levelParsingError in ultra-low mode -> disables prefetch and restarts cleanly
     mockHlsInstances[0].emitEvent('hlsError', {
       fatal: true,
       type: 'networkError',
@@ -941,6 +980,18 @@ describe('HlsDvrEngine standalone VOD & adSwap stats', () => {
 
     expect(errors).toEqual([]);
     expect(mockHlsInstances).toHaveLength(2);
+
+    const loader2 = new (mockHlsInstances[1].config.pLoader as MockLoaderCtor)(
+      mockHlsInstances[1].config
+    );
+    const res2 = await new Promise<{ url: string; data: unknown }>((resolve) => {
+      loader2.load(
+        { type: 'level', url: 'https://primary.example.com/1080p.m3u8' },
+        {},
+        { onSuccess: (res) => resolve(res) }
+      );
+    });
+    expect(res2.data).toBe(prefetchPlaylist);
 
     mockBaseLoadImpl = null;
     engine.destroy();

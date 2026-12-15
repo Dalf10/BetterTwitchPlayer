@@ -536,6 +536,32 @@ describe('resolveSeekTarget', () => {
     ].join('\n');
 
     expect(promoteTwitchPrefetch(llHlsPartPlaylist)).toBe(llHlsPartPlaylist);
+
+    const withDiscontinuitySequence = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:6',
+      '#EXT-X-TARGETDURATION:6',
+      '#EXT-X-MEDIA-SEQUENCE:100',
+      '#EXT-X-DISCONTINUITY-SEQUENCE:0',
+      '#EXTINF:2.000,',
+      'https://cdn.example.com/seg-100.mp4',
+      '#EXT-X-TWITCH-PREFETCH:https://cdn.example.com/seg-101.mp4',
+    ].join('\n');
+    expect(promoteTwitchPrefetch(withDiscontinuitySequence)).toContain(
+      '#EXTINF:2.000,\nhttps://cdn.example.com/seg-101.mp4'
+    );
+
+    const withActualDiscontinuity = [
+      '#EXTM3U',
+      '#EXT-X-DISCONTINUITY-SEQUENCE:0',
+      '#EXTINF:2.000,',
+      'https://cdn.example.com/seg-100.mp4',
+      '#EXT-X-DISCONTINUITY',
+      '#EXT-X-TWITCH-PREFETCH:https://cdn.example.com/seg-101.mp4',
+    ].join('\n');
+    expect(promoteTwitchPrefetch(withActualDiscontinuity)).toBe(
+      withActualDiscontinuity
+    );
   });
 
   it('detects codec families and picks the best non-failed H.264 fallback level', () => {
@@ -594,14 +620,14 @@ describe('resolveSeekTarget', () => {
     });
   });
 
-  it('disables progressive partial-chunk appends and autoStartLoad in ultra-low live mode and computes non-oscillating live-edge snaps', () => {
+  it('enables progressive FetchLoader streaming with autoStartLoad disabled in ultra-low live mode and computes non-oscillating live-edge snaps', () => {
     const cfg = buildHlsSessionConfig(
       'live',
       { ...DEFAULT_SETTINGS, bufferProfile: 'ultra-low' },
       -1
     );
     const hls = new Hls(cfg);
-    expect(hls.config.progressive).toBe(false);
+    expect(hls.config.progressive).toBe(canStreamProgressively());
     expect(hls.config.autoStartLoad).toBe(false);
     expect(canStreamProgressively()).toBe(typeof fetch === 'function');
     hls.destroy();
