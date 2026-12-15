@@ -22,8 +22,11 @@ export interface BufferProfileHlsConfig {
   label: string;
   description: string;
   lowLatencyMode: boolean;
+  liveSyncDuration?: number;
+  liveMaxLatencyDuration?: number;
   liveSyncDurationCount: number;
   liveMaxLatencyDurationCount: number;
+  maxLiveSyncPlaybackRate: number;
   maxBufferLength: number;
   maxMaxBufferLength: number;
   backBufferLength: number;
@@ -33,12 +36,15 @@ export interface BufferProfileHlsConfig {
 export const BUFFER_PROFILES: Record<BufferProfile, BufferProfileHlsConfig> = {
   'ultra-low': {
     label: 'Ultra-Low Latency',
-    description: 'Latenza minima (~2s), ideale per interagire in chat',
+    description: 'Latenza minima (~1-2s), ideale per interagire in chat',
     lowLatencyMode: true,
+    liveSyncDuration: 0.7,
+    liveMaxLatencyDuration: 2.2,
     liveSyncDurationCount: 1,
-    liveMaxLatencyDurationCount: 3,
-    maxBufferLength: 6,
-    maxMaxBufferLength: 12,
+    liveMaxLatencyDurationCount: 2,
+    maxLiveSyncPlaybackRate: 1.08,
+    maxBufferLength: 3,
+    maxMaxBufferLength: 6,
     backBufferLength: 15,
     highBufferWatchdogPeriod: 1,
   },
@@ -48,6 +54,7 @@ export const BUFFER_PROFILES: Record<BufferProfile, BufferProfileHlsConfig> = {
     lowLatencyMode: false,
     liveSyncDurationCount: 2,
     liveMaxLatencyDurationCount: 5,
+    maxLiveSyncPlaybackRate: 1.05,
     maxBufferLength: 15,
     maxMaxBufferLength: 30,
     backBufferLength: 30,
@@ -59,6 +66,7 @@ export const BUFFER_PROFILES: Record<BufferProfile, BufferProfileHlsConfig> = {
     lowLatencyMode: false,
     liveSyncDurationCount: 3,
     liveMaxLatencyDurationCount: 8,
+    maxLiveSyncPlaybackRate: 1,
     maxBufferLength: 30,
     maxMaxBufferLength: 60,
     backBufferLength: 45,
@@ -97,7 +105,9 @@ export const CHAT_POSITION_LABELS: Record<ChatOverlayPosition, string> = {
   'bottom-left': 'In basso a sinistra',
   'top-right': 'In alto a destra',
   'top-left': 'In alto a sinistra',
-  'right-column': 'Colonna laterale destra',
+  'right-column': 'Colonna destra (tutta altezza)',
+  'left-column': 'Colonna sinistra (tutta altezza)',
+  free: 'Posizione libera (trascina)',
 };
 
 export interface ThemePalette {
@@ -220,6 +230,9 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   chatOverlayOpacity: 0.45,
   chatOverlayFontSize: 14,
   chatOverlayWidth: 340,
+  chatOverlayHeight: 320,
+  chatOverlayX: 68,
+  chatOverlayY: 28,
   chatOverlayFadeSeconds: 10,
   chatOverlayMaxMessages: 12,
   chatOverlayFullscreenOnly: false,
@@ -228,3 +241,41 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
 };
 
 export const SETTINGS_STORAGE_KEY = 'btp_settings_v1';
+
+export const TWITCH_DEFAULT_CHAT_COLORS = [
+  '#FF0000',
+  '#5C7CFA',
+  '#008000',
+  '#B22222',
+  '#FF7F50',
+  '#9ACD32',
+  '#FF4500',
+  '#2E8B57',
+  '#DAA520',
+  '#D2691E',
+  '#5F9EA0',
+  '#1E90FF',
+  '#FF69B4',
+  '#8A2BE2',
+  '#00FF7F',
+] as const;
+
+/**
+ * Returns the explicit Twitch chat color when set, or deterministically selects
+ * a color from Twitch's 15 default username colors so uncolored chatters stay distinct.
+ */
+export function resolveTwitchUsernameColor(
+  author: string,
+  rawColor?: string | null
+): string {
+  const trimmed = rawColor?.trim();
+  if (trimmed) {
+    return trimmed;
+  }
+  const key = author.trim().toLowerCase();
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  }
+  return TWITCH_DEFAULT_CHAT_COLORS[hash % TWITCH_DEFAULT_CHAT_COLORS.length];
+}

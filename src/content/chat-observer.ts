@@ -1,6 +1,5 @@
+import { resolveTwitchUsernameColor } from '../shared/constants';
 import type { ChatBadge, ChatFragment, ChatMessage } from '../shared/types';
-
-const DEFAULT_AUTHOR_COLOR = '#bf94ff';
 
 const CONTAINER_SELECTORS = [
   '.chat-scrollable-area__message-container',
@@ -187,7 +186,20 @@ export function parseTwitchChatMessageElement(el: Element): ChatMessage | null {
   }
 
   const inlineColor = (usernameEl as Partial<HTMLElement>).style?.color?.trim();
-  const authorColor = inlineColor || DEFAULT_AUTHOR_COLOR;
+  let detectedColor = inlineColor;
+  if (!detectedColor && el.isConnected && typeof window !== 'undefined') {
+    const computed = window.getComputedStyle(usernameEl).color?.trim();
+    if (
+      computed &&
+      computed !== 'rgb(239, 239, 241)' &&
+      computed !== 'rgb(255, 255, 255)' &&
+      computed !== 'rgb(0, 0, 0)' &&
+      computed !== 'rgba(0, 0, 0, 0)'
+    ) {
+      detectedColor = computed;
+    }
+  }
+  const authorColor = resolveTwitchUsernameColor(author, detectedColor);
 
   const badges = extractBadges(el);
 

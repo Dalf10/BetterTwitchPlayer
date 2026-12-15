@@ -4,7 +4,12 @@ import {
   ChatObserver,
   parseTwitchChatMessageElement,
 } from '../src/content/chat-observer';
-import { DEFAULT_SETTINGS } from '../src/shared/constants';
+import {
+  DEFAULT_SETTINGS,
+  resolveTwitchUsernameColor,
+  TWITCH_DEFAULT_CHAT_COLORS,
+} from '../src/shared/constants';
+import { sanitizeSettings } from '../src/shared/settings';
 import type { ChatMessage, PlayerSettings } from '../src/shared/types';
 import { ChatOverlay } from '../src/ui/chat-overlay';
 
@@ -162,7 +167,8 @@ describe('parseTwitchChatMessageElement', () => {
     const parsed = parseTwitchChatMessageElement(li);
     expect(parsed).not.toBeNull();
     expect(parsed?.author).toBe('VodViewer');
-    expect(parsed?.authorColor).toBe('#bf94ff');
+    expect(parsed?.authorColor).toBe(resolveTwitchUsernameColor('VodViewer'));
+    expect(TWITCH_DEFAULT_CHAT_COLORS).toContain(parsed?.authorColor);
     expect(parsed?.fragments).toEqual([
       { type: 'text', text: 'hello vod ' },
       {
@@ -479,5 +485,149 @@ describe('ChatOverlay', () => {
     expect(root.textContent).toContain('SevenTvUser');
 
     overlay.destroy();
+  });
+
+  it('supports free position dragging, corner resizing, and handle preservation across clear', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    Object.defineProperty(container, 'getBoundingClientRect', {
+      value: () =>
+        ({
+          width: 1000,
+          height: 500,
+          top: 0,
+          left: 0,
+          right: 1000,
+          bottom: 500,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }) as DOMRect,
+    });
+
+    const layoutUpdates: Array<Record<string, unknown>> = [];
+    const overlay = new ChatOverlay(
+      container,
+      makeSettings({
+        chatOverlayStyle: 'transparent',
+        chatOverlayPosition: 'free',
+        chatOverlayX: 50,
+        chatOverlayY: 20,
+        chatOverlayWidth: 300,
+        chatOverlayHeight: 250,
+        chatOverlayMaxMessages: 2,
+      }),
+      (partial) => layoutUpdates.push(partial)
+    );
+
+    const root = container.firstElementChild as HTMLDivElement;
+    expect(root.classList.contains('btp-chat-pos-free')).toBe(true);
+    const handle = root.querySelector('.btp-chat-resize-handle') as HTMLDivElement;
+    expect(handle).not.toBeNull();
+
+    // Push messages beyond maxMessages and clear: resize handle must remain
+    overlay.pushMessage({
+      id: 'm1',
+      author: 'User1',
+      authorColor: '#ff0000',
+      badges: [],
+      fragments: [{ type: 'text', text: 'uno' }],
+      timestampMs: 1000,
+    });
+    overlay.pushMessage({
+      id: 'm2',
+      author: 'User2',
+      authorColor: '#00ff00',
+      badges: [],
+      fragments: [{ type: 'text', text: 'due' }],
+      timestampMs: 2000,
+    });
+    overlay.pushMessage({
+      id: 'm3',
+      author: 'User3',
+      authorColor: '#0000ff',
+      badges: [],
+      fragments: [{ type: 'text', text: 'tre' }],
+      timestampMs: 3000,
+    });
+
+    expect(root.querySelectorAll('.btp-chat-msg')).toHaveLength(2);
+    expect(root.querySelector('.btp-chat-resize-handle')).toBe(handle);
+
+    overlay.clear();
+    expect(root.querySelectorAll('.btp-chat-msg')).toHaveLength(0);
+    expect(root.querySelector('.btp-chat-resize-handle')).toBe(handle);
+
+    // Drag overlay box to reposition (dx = -100 on 1000px => -10%, dy = +50 on 500px => +10%)
+    root.dispatchEvent(
+      new MouseEvent('pointerdown', {
+        clientX: 200,
+        clientY: 100,
+        button: 0,
+        bubbles: true,
+      })
+    );
+    window.dispatchEvent(
+      new MouseEvent('pointermove', {
+        clientX: 100,
+        clientY: 150,
+        bubbles: true,
+      })
+    );
+    window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+
+    expect(root.style.getPropertyValue('--btp-chat-x')).toBe('40%');
+    expect(root.style.getPropertyValue('--btp-chat-y')).toBe('30%');
+    expect(layoutUpdates[0]).toEqual({ chatOverlayX: 40, chatOverlayY: 30 });
+
+    // Drag resize handle (dx = +120, dy = +80 => 420x330)
+    handle.dispatchEvent(
+      new MouseEvent('pointerdown', {
+        clientX: 400,
+        clientY: 300,
+        button: 0,
+        bubbles: true,
+      })
+    );
+    window.dispatchEvent(
+      new MouseEvent('pointermove', {
+        clientX: 520,
+        clientY: 380,
+        bubbles: true,
+      })
+    );
+    window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+
+    expect(root.style.getPropertyValue('--btp-chat-width')).toBe('420px');
+    expect(root.style.getPropertyValue('--btp-chat-height')).toBe('330px');
+    expect(layoutUpdates[1]).toEqual({
+      chatOverlayWidth: 420,
+      chatOverlayHeight: 330,
+    });
+
+    // Switching back to a fixed position removes the resize handle
+    overlay.updateSettings(makeSettings({ chatOverlayPosition: 'bottom-right' }));
+    expect(root.querySelector('.btp-chat-resize-handle')).toBeNull();
+
+    overlay.destroy();
+    container.remove();
+  });
+
+  it('sanitizes chatOverlayHeight up to 1000px and clamps out-of-range values', () => {
+    expect(sanitizeSettings({ chatOverlayHeight: 900 }).chatOverlayHeight).toBe(900);
+    expect(sanitizeSettings({ chatOverlayHeight: 1500 }).chatOverlayHeight).toBe(1000);
+    expect(sanitizeSettings({ chatOverlayHeight: 50 }).chatOverlayHeight).toBe(140);
+  });
+
+  it('supports left-column position and sanitizes chatOverlayMaxMessages between 3 and 60', () => {
+    const valid = sanitizeSettings({
+      chatOverlayPosition: 'left-column',
+      chatOverlayMaxMessages: 45,
+    });
+    expect(valid.chatOverlayPosition).toBe('left-column');
+    expect(valid.chatOverlayMaxMessages).toBe(45);
+
+    expect(sanitizeSettings({ chatOverlayMaxMessages: 100 }).chatOverlayMaxMessages).toBe(60);
+    expect(sanitizeSettings({ chatOverlayMaxMessages: 1 }).chatOverlayMaxMessages).toBe(3);
   });
 });

@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TWITCH_GQL_ENDPOINT } from '../src/shared/constants';
+import {
+  resolveTwitchUsernameColor,
+  TWITCH_GQL_ENDPOINT,
+} from '../src/shared/constants';
 import type { ChatFragment, ThirdPartyEmote } from '../src/shared/types';
 import { fetch7TvEmotes } from '../src/background/seventv-api';
 import {
@@ -370,7 +373,7 @@ describe('7TV emotes, emote parser, and VOD comments', () => {
           id: 'c2',
           contentOffsetSeconds: 44,
           author: 'bob',
-          authorColor: '#bf94ff',
+          authorColor: resolveTwitchUsernameColor('bob'),
           fragments: [
             {
               type: 'emote',
@@ -383,7 +386,7 @@ describe('7TV emotes, emote parser, and VOD comments', () => {
           id: 'c3',
           contentOffsetSeconds: 45,
           author: 'Viewer',
-          authorColor: '#bf94ff',
+          authorColor: resolveTwitchUsernameColor('Viewer'),
           fragments: [{ type: 'text', text: 'hi' }],
         },
       ]);

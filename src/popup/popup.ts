@@ -69,6 +69,10 @@ function getElements() {
       'chat-width-range'
     ) as HTMLInputElement | null,
     chatWidthValue: document.getElementById('chat-width-value'),
+    chatHeightRange: document.getElementById(
+      'chat-height-range'
+    ) as HTMLInputElement | null,
+    chatHeightValue: document.getElementById('chat-height-value'),
     chatFadeRange: document.getElementById(
       'chat-fade-range'
     ) as HTMLInputElement | null,
@@ -158,6 +162,13 @@ function applySettingsToDom(
   }
   if (els.chatWidthValue) {
     els.chatWidthValue.textContent = `${settings.chatOverlayWidth}px`;
+  }
+
+  if (els.chatHeightRange) {
+    els.chatHeightRange.value = String(settings.chatOverlayHeight);
+  }
+  if (els.chatHeightValue) {
+    els.chatHeightValue.textContent = `${settings.chatOverlayHeight}px`;
   }
 
   if (els.chatFadeRange) {
@@ -321,6 +332,13 @@ async function initPopup(): Promise<void> {
     els.chatWidthValue,
     (v) => `${Math.round(v)}px`,
     (v) => ({ chatOverlayWidth: Math.round(v) })
+  );
+
+  bindRange(
+    els.chatHeightRange,
+    els.chatHeightValue,
+    (v) => `${Math.round(v)}px`,
+    (v) => ({ chatOverlayHeight: Math.round(v) })
   );
 
   bindRange(

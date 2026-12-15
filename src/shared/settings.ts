@@ -22,6 +22,8 @@ const VALID_CHAT_POSITIONS = new Set([
   'top-left',
   'top-right',
   'right-column',
+  'left-column',
+  'free',
 ]);
 const VALID_THEME_PRESETS = new Set([
   'twitch',
@@ -105,9 +107,30 @@ export function sanitizeSettings(raw: unknown): PlayerSettings {
     chatOverlayWidth: clampNumber(
       input.chatOverlayWidth,
       DEFAULT_SETTINGS.chatOverlayWidth,
-      240,
-      480,
+      220,
+      640,
       true
+    ),
+    chatOverlayHeight: clampNumber(
+      input.chatOverlayHeight,
+      DEFAULT_SETTINGS.chatOverlayHeight,
+      140,
+      1000,
+      true
+    ),
+    chatOverlayX: clampNumber(
+      input.chatOverlayX,
+      DEFAULT_SETTINGS.chatOverlayX,
+      0,
+      95,
+      false
+    ),
+    chatOverlayY: clampNumber(
+      input.chatOverlayY,
+      DEFAULT_SETTINGS.chatOverlayY,
+      0,
+      90,
+      false
     ),
     chatOverlayFadeSeconds: clampNumber(
       input.chatOverlayFadeSeconds,
@@ -119,8 +142,8 @@ export function sanitizeSettings(raw: unknown): PlayerSettings {
     chatOverlayMaxMessages: clampNumber(
       input.chatOverlayMaxMessages,
       DEFAULT_SETTINGS.chatOverlayMaxMessages,
-      5,
-      30,
+      3,
+      60,
       true
     ),
     chatOverlayFullscreenOnly:

@@ -518,11 +518,22 @@ class BetterTwitchController {
         ui.setLoading(Boolean(loading));
       }),
       engine.on('error', (err) => {
-        ui.setError(
-          typeof err === 'string'
-            ? err
-            : 'Errore di riproduzione dello stream'
-        );
+        if (typeof err === 'string' && err.trim().length > 0) {
+          ui.setError(err);
+          return;
+        }
+        if (err && typeof err === 'object') {
+          const obj = err as { message?: unknown; details?: unknown };
+          const detail =
+            (typeof obj.message === 'string' && obj.message.trim()) ||
+            (typeof obj.details === 'string' && obj.details.trim()) ||
+            '';
+          if (detail) {
+            ui.setError(`Errore di riproduzione dello stream (${detail})`);
+            return;
+          }
+        }
+        ui.setError('Errore di riproduzione dello stream');
       }),
       engine.on('levels', () => {
         ui.updateLevels(engine.getLevels(), engine.getCurrentLevel());

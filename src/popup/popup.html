@@ -231,7 +231,9 @@
                   <option value="bottom-left">In basso a sinistra</option>
                   <option value="top-right">In alto a destra</option>
                   <option value="top-left">In alto a sinistra</option>
-                  <option value="right-column">Colonna laterale destra</option>
+                  <option value="right-column">Colonna destra (tutta altezza)</option>
+                  <option value="left-column">Colonna sinistra (tutta altezza)</option>
+                  <option value="free">Posizione libera (trascina)</option>
                 </select>
               </label>
             </div>
@@ -275,8 +277,23 @@
                 id="chat-width-range"
                 class="popup-range"
                 type="range"
-                min="240"
-                max="480"
+                min="220"
+                max="640"
+                step="10"
+              />
+            </label>
+
+            <label class="field-row" for="chat-height-range">
+              <span class="field-label-row">
+                <span class="field-label">Altezza</span>
+                <span id="chat-height-value" class="field-value">320px</span>
+              </span>
+              <input
+                id="chat-height-range"
+                class="popup-range"
+                type="range"
+                min="140"
+                max="1000"
                 step="10"
               />
             </label>
@@ -305,8 +322,8 @@
                 id="chat-maxmsg-range"
                 class="popup-range"
                 type="range"
-                min="5"
-                max="30"
+                min="3"
+                max="60"
                 step="1"
               />
             </label>

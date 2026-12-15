@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
 import Hls from 'hls.js';
 import { describe, expect, it } from 'vitest';
 import {
+  BUFFER_PROFILES,
   DEFAULT_SETTINGS,
   DVR_INIT_PREFIX,
   DVR_SEGMENT_PREFIX,
@@ -10,11 +12,17 @@ import {
 import { DvrRingBuffer, type SegmentEntry } from '../src/player/dvr-ring-buffer';
 import {
   buildHlsSessionConfig,
+  getCodecFamily,
+  HlsDvrEngine,
+  pickFallbackQualityLevel,
   resolveSeekTarget,
+  resolveUltraLowLiveParams,
+  shouldResetPlaybackRateAtLiveEdge,
 } from '../src/player/hls-dvr-engine';
 import {
   buildVirtualPlaylist,
   parseMediaPlaylistSegments,
+  promoteTwitchPrefetch,
 } from '../src/player/virtual-playlist';
 
 function makeSegment(
@@ -368,16 +376,205 @@ describe('resolveSeekTarget', () => {
     });
   });
 
-  it('builds valid hls.js configs for live, local-dvr, and vod-dvr without config validation errors', () => {
-    for (const mode of ['live', 'local-dvr', 'vod-dvr'] as const) {
-      const cfg = buildHlsSessionConfig(mode, DEFAULT_SETTINGS, mode === 'live' ? -1 : 10);
-      expect(cfg.liveMaxLatencyDuration).toBeUndefined();
-      if (mode !== 'live') {
-        expect(cfg.liveMaxLatencyDurationCount).toBe(Infinity);
-        expect(cfg.lowLatencyMode).toBe(false);
+  it('builds valid hls.js configs across all profiles and modes without config validation errors', () => {
+    for (const bufferProfile of ['ultra-low', 'balanced', 'smooth'] as const) {
+      for (const mode of ['live', 'local-dvr', 'vod-dvr'] as const) {
+        const cfg = buildHlsSessionConfig(
+          mode,
+          { ...DEFAULT_SETTINGS, bufferProfile },
+          mode === 'live' ? -1 : 10
+        );
+        if (mode !== 'live') {
+          expect(cfg.liveMaxLatencyDurationCount).toBe(Infinity);
+          expect(cfg.liveMaxLatencyDuration).toBeUndefined();
+          expect(cfg.lowLatencyMode).toBe(false);
+        }
+        const instance = new Hls(cfg);
+        instance.destroy();
       }
-      const instance = new Hls(cfg);
-      instance.destroy();
     }
+  });
+
+  it('promotes the first EXT-X-TWITCH-PREFETCH segment and ignores stitched-ad playlists', () => {
+    const rawPlaylist = [
+      '#EXTM3U',
+      '#EXT-X-TARGETDURATION:2',
+      '#EXTINF:2.000,',
+      'https://cdn.example.com/seg-100.ts',
+      '#EXT-X-TWITCH-PREFETCH:https://cdn.example.com/seg-101.ts',
+      '#EXT-X-TWITCH-PREFETCH:https://cdn.example.com/seg-102.ts',
+    ].join('\n');
+
+    const promoted = promoteTwitchPrefetch(rawPlaylist);
+    expect(promoted).toContain('#EXTINF:2.000,\nhttps://cdn.example.com/seg-101.ts');
+    expect(promoted).not.toContain('seg-102.ts');
+    expect(promoted).not.toContain('#EXT-X-TWITCH-PREFETCH');
+
+    const adPlaylist = [
+      '#EXTM3U',
+      '#EXT-X-DATERANGE:ID="ad-1",CLASS="twitch-stitched-ad"',
+      '#EXTINF:2.000,',
+      'https://cdn.example.com/ad.ts',
+      '#EXT-X-TWITCH-PREFETCH:https://cdn.example.com/seg-101.ts',
+    ].join('\n');
+
+    expect(promoteTwitchPrefetch(adPlaylist)).toBe(adPlaylist);
+  });
+
+  it('auto-resets playback rate to 1x at live buffer limit without touching standalone VODs', () => {
+    expect(
+      shouldResetPlaybackRateAtLiveEdge({
+        mode: 'live',
+        isStandaloneVod: false,
+        paused: false,
+        playbackRate: 1.5,
+        readyState: 4,
+        forwardBufferSeconds: 1.2,
+        distanceToLiveSyncSeconds: 2.0,
+        distanceToLiveEdgeMs: 2500,
+      })
+    ).toBe('reset-rate');
+
+    expect(
+      shouldResetPlaybackRateAtLiveEdge({
+        mode: 'live',
+        isStandaloneVod: false,
+        paused: false,
+        playbackRate: 1.25,
+        readyState: 4,
+        forwardBufferSeconds: 4.0,
+        distanceToLiveSyncSeconds: 0.8,
+        distanceToLiveEdgeMs: 1200,
+      })
+    ).toBe('reset-rate');
+
+    expect(
+      shouldResetPlaybackRateAtLiveEdge({
+        mode: 'live',
+        isStandaloneVod: false,
+        paused: false,
+        playbackRate: 1.0,
+        readyState: 4,
+        forwardBufferSeconds: 0.5,
+        distanceToLiveSyncSeconds: 0.2,
+        distanceToLiveEdgeMs: 500,
+      })
+    ).toBe('keep');
+
+    expect(
+      shouldResetPlaybackRateAtLiveEdge({
+        mode: 'vod-dvr',
+        isStandaloneVod: true,
+        paused: false,
+        playbackRate: 2.0,
+        readyState: 4,
+        forwardBufferSeconds: 0.4,
+        distanceToLiveSyncSeconds: null,
+        distanceToLiveEdgeMs: 500,
+      })
+    ).toBe('keep');
+
+    expect(
+      shouldResetPlaybackRateAtLiveEdge({
+        mode: 'local-dvr',
+        isStandaloneVod: false,
+        paused: false,
+        playbackRate: 1.5,
+        readyState: 4,
+        forwardBufferSeconds: 2.0,
+        distanceToLiveSyncSeconds: null,
+        distanceToLiveEdgeMs: 3000,
+      })
+    ).toBe('go-live');
+  });
+
+  it('preserves 0.5x slow-motion playback rate without letting external ratechange reset it', () => {
+    const video = document.createElement('video');
+    const engine = new HlsDvrEngine(video, DEFAULT_SETTINGS);
+
+    engine.setPlaybackRate(0.5);
+    expect(video.playbackRate).toBe(0.5);
+    expect(engine.getTimelineState().playbackRate).toBe(0.5);
+
+    // Simulate hls.js LatencyController trying to overwrite video.playbackRate back to 1
+    video.playbackRate = 1.0;
+    video.dispatchEvent(new Event('ratechange'));
+
+    expect(video.playbackRate).toBe(0.5);
+    expect(engine.getTimelineState().playbackRate).toBe(0.5);
+
+    engine.setPlaybackRate(1);
+    expect(video.playbackRate).toBe(1);
+    engine.destroy();
+  });
+
+  it('skips promoteTwitchPrefetch mutation on fMP4 playlists with EXT-X-MAP', () => {
+    const fmp4Playlist = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:7',
+      '#EXT-X-TARGETDURATION:2',
+      '#EXT-X-MAP:URI="https://cdn.example.com/init-0.mp4"',
+      '#EXTINF:2.000,',
+      'https://cdn.example.com/seg-100.m4s',
+      '#EXT-X-TWITCH-PREFETCH:https://cdn.example.com/seg-101.m4s',
+    ].join('\n');
+
+    expect(promoteTwitchPrefetch(fmp4Playlist)).toBe(fmp4Playlist);
+  });
+
+  it('detects codec families and picks the best non-failed H.264 fallback level', () => {
+    expect(getCodecFamily('av01.0.08M.08')).toBe('av1');
+    expect(getCodecFamily('hvc1.1.6.L120.90')).toBe('hevc');
+    expect(getCodecFamily('hev1.1.6.L120.90')).toBe('hevc');
+    expect(getCodecFamily('avc1.64002a')).toBe('h264');
+    expect(getCodecFamily(undefined)).toBe('unknown');
+
+    const levels = [
+      { height: 1440, bitrate: 12_000_000, videoCodec: 'hvc1.1.6.L150.90' },
+      { height: 1440, bitrate: 10_000_000, videoCodec: 'av01.0.12M.08' },
+      { height: 1080, bitrate: 8_000_000, videoCodec: 'avc1.64002a' },
+      { height: 720, bitrate: 4_500_000, videoCodec: 'avc1.4d401f' },
+    ];
+
+    expect(pickFallbackQualityLevel(levels, new Set([0]))).toBe(2);
+    expect(pickFallbackQualityLevel(levels, new Set([0, 2]))).toBe(3);
+    expect(pickFallbackQualityLevel(levels, new Set([0, 1, 2, 3]))).toBe(-1);
+  });
+
+  it('relaxes ultra-low sync cushion for fMP4 / 2K HEVC-AV1 streams without changing standard H.264', () => {
+    const ultraLow = BUFFER_PROFILES['ultra-low'];
+
+    expect(resolveUltraLowLiveParams(ultraLow, false, false)).toEqual({
+      lowLatencyMode: true,
+      liveSyncDuration: 0.7,
+      liveMaxLatencyDuration: 2.2,
+      maxLiveSyncPlaybackRate: 1.08,
+      maxBufferLength: 3,
+      maxMaxBufferLength: 6,
+      highBufferWatchdogPeriod: 1,
+    });
+
+    expect(resolveUltraLowLiveParams(ultraLow, true, false)).toEqual({
+      lowLatencyMode: false,
+      liveSyncDuration: 3.5,
+      liveMaxLatencyDuration: 8.0,
+      maxLiveSyncPlaybackRate: 1,
+      maxBufferLength: 12,
+      maxMaxBufferLength: 24,
+      highBufferWatchdogPeriod: 3,
+    });
+
+    expect(resolveUltraLowLiveParams(ultraLow, true, true).maxLiveSyncPlaybackRate).toBe(1);
+
+    const balanced = BUFFER_PROFILES.balanced;
+    expect(resolveUltraLowLiveParams(balanced, true, false)).toEqual({
+      lowLatencyMode: false,
+      liveSyncDuration: undefined,
+      liveMaxLatencyDuration: undefined,
+      maxLiveSyncPlaybackRate: balanced.maxLiveSyncPlaybackRate,
+      maxBufferLength: balanced.maxBufferLength,
+      maxMaxBufferLength: balanced.maxMaxBufferLength,
+      highBufferWatchdogPeriod: balanced.highBufferWatchdogPeriod,
+    });
   });
 });

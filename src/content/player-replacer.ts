@@ -1,14 +1,57 @@
 const PLAYER_CONTAINER_SELECTORS = [
+  '.persistent-player',
   '[data-a-target="video-player"]',
   '.video-player__container',
-  '.persistent-player',
 ] as const;
 
 const HOST_ELEMENT_ID = 'btp-player-host';
+const THEATER_CLASS = 'btp-theater-mode';
+const THEATER_STYLE_ID = 'btp-theater-style';
 const SUPPRESSED_ATTR = 'data-btp-suppressed';
 const HIDDEN_OVERLAY_ATTR = 'data-btp-hidden-overlay';
 const DEFAULT_SEARCH_TIMEOUT_MS = 15000;
 const DEFAULT_RETRY_INTERVAL_MS = 300;
+
+const THEATER_BUTTON_SELECTORS = [
+  '[data-a-target="player-theatre-mode-button"]',
+  '[data-test-selector="theatre-mode-button"]',
+  'button[aria-label*="Teatro" i]',
+  'button[aria-label*="Theat" i]',
+] as const;
+
+const THEATER_FALLBACK_CSS = `
+html.${THEATER_CLASS} nav[data-a-target="top-nav-container"],
+html.${THEATER_CLASS} .top-nav,
+html.${THEATER_CLASS} [data-a-target="side-nav-bar"],
+html.${THEATER_CLASS} .side-nav {
+  display: none !important;
+}
+html.${THEATER_CLASS} .persistent-player,
+html.${THEATER_CLASS} [data-a-target="video-player"] {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: calc(100vw - var(--btp-theater-chat-w, 340px)) !important;
+  height: 100vh !important;
+  max-height: 100vh !important;
+  z-index: 9998 !important;
+}
+html.${THEATER_CLASS} .channel-root__right-column,
+html.${THEATER_CLASS} [data-a-target="right-column-chat-bar"] {
+  position: fixed !important;
+  top: 0 !important;
+  right: 0 !important;
+  width: 340px !important;
+  height: 100vh !important;
+  z-index: 9998 !important;
+}
+@media (max-width: 920px) {
+  html.${THEATER_CLASS} .persistent-player,
+  html.${THEATER_CLASS} [data-a-target="video-player"] {
+    width: 100vw !important;
+  }
+}
+`;
 
 export interface PlayerReplacerOptions {
   onContainerReady: (hostEl: HTMLElement) => void;
@@ -56,8 +99,17 @@ export class PlayerReplacer {
 
   private findObserver: MutationObserver | null = null;
   private containerObserver: MutationObserver | null = null;
+  private resizeObserver: ResizeObserver | null = null;
   private retryTimer: number | null = null;
   private timeoutTimer: number | null = null;
+  private theaterCheckTimer: number | null = null;
+
+  private readonly onWindowResize = (): void => {
+    this.syncHostBounds();
+  };
+  private readonly onFullscreenChange = (): void => {
+    this.syncHostBounds();
+  };
 
   private readonly suppressedVideos = new Map<HTMLVideoElement, SuppressedVideoState>();
   private readonly hiddenOverlays = new Map<HTMLElement, HiddenOverlayState>();
@@ -120,13 +172,103 @@ export class PlayerReplacer {
   }
 
   /**
-   * Toggles Twitch's native theater mode button if available in the DOM.
+   * Toggles Theater Mode: tries Twitch's native button, then Twitch's Alt+T shortcut,
+   * and falls back to a clean CSS theater layout if Twitch didn't toggle natively.
    */
   public triggerTwitchTheaterMode(): void {
-    const button = document.querySelector<HTMLButtonElement>(
-      '[data-a-target="player-theatre-mode-button"]'
+    const beforeNative = this.isNativeTheaterActive();
+
+    let clickedNative = false;
+    for (const selector of THEATER_BUTTON_SELECTORS) {
+      const button = document.querySelector<HTMLButtonElement>(selector);
+      if (button && !this.hostEl?.contains(button)) {
+        button.click();
+        clickedNative = true;
+        break;
+      }
+    }
+
+    if (!clickedNative) {
+      const eventInit: KeyboardEventInit = {
+        key: 't',
+        code: 'KeyT',
+        keyCode: 84,
+        which: 84,
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      };
+      document.body?.dispatchEvent(new KeyboardEvent('keydown', eventInit));
+      window.dispatchEvent(new KeyboardEvent('keydown', eventInit));
+    }
+
+    if (this.theaterCheckTimer !== null) {
+      window.clearTimeout(this.theaterCheckTimer);
+    }
+
+    this.theaterCheckTimer = window.setTimeout(() => {
+      this.theaterCheckTimer = null;
+      if (this.destroyed) {
+        return;
+      }
+      const afterNative = this.isNativeTheaterActive();
+      if (afterNative !== beforeNative) {
+        // Twitch handled it natively; ensure CSS fallback isn't conflicting.
+        this.setCssTheaterFallback(false);
+        return;
+      }
+      // Twitch didn't respond natively: toggle CSS Theater Mode fallback.
+      const nextFallback = !document.documentElement.classList.contains(THEATER_CLASS);
+      this.setCssTheaterFallback(nextFallback);
+    }, 60);
+  }
+
+  private isNativeTheaterActive(): boolean {
+    if (
+      document.querySelector(
+        '.persistent-player--theatre, .channel-root--theatre'
+      ) !== null
+    ) {
+      return true;
+    }
+    const topNav = document.querySelector<HTMLElement>(
+      'nav[data-a-target="top-nav-container"], .top-nav'
     );
-    button?.click();
+    if (topNav && window.getComputedStyle(topNav).display === 'none') {
+      return true;
+    }
+    return false;
+  }
+
+  private setCssTheaterFallback(enabled: boolean): void {
+    if (enabled) {
+      const chatCol = document.querySelector<HTMLElement>(
+        '.channel-root__right-column, [data-a-target="right-column-chat-bar"]'
+      );
+      const chatVisible =
+        chatCol !== null &&
+        window.getComputedStyle(chatCol).display !== 'none' &&
+        chatCol.getBoundingClientRect().width > 50;
+      const chatWidth = chatVisible
+        ? Math.round(chatCol.getBoundingClientRect().width)
+        : 0;
+      document.documentElement.style.setProperty(
+        '--btp-theater-chat-w',
+        `${chatWidth}px`
+      );
+
+      if (!document.getElementById(THEATER_STYLE_ID)) {
+        const styleEl = document.createElement('style');
+        styleEl.id = THEATER_STYLE_ID;
+        styleEl.textContent = THEATER_FALLBACK_CSS;
+        (document.head ?? document.documentElement).appendChild(styleEl);
+      }
+      document.documentElement.classList.add(THEATER_CLASS);
+    } else {
+      document.documentElement.classList.remove(THEATER_CLASS);
+      document.documentElement.style.removeProperty('--btp-theater-chat-w');
+      document.getElementById(THEATER_STYLE_ID)?.remove();
+    }
   }
 
   /**
@@ -135,11 +277,23 @@ export class PlayerReplacer {
    */
   public restoreNativePlayer(): void {
     this.stopSearch();
+    if (this.theaterCheckTimer !== null) {
+      window.clearTimeout(this.theaterCheckTimer);
+      this.theaterCheckTimer = null;
+    }
+    this.setCssTheaterFallback(false);
 
     if (this.containerObserver) {
       this.containerObserver.disconnect();
       this.containerObserver = null;
     }
+
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
+    window.removeEventListener('resize', this.onWindowResize);
+    document.removeEventListener('fullscreenchange', this.onFullscreenChange);
 
     if (this.hostEl) {
       this.hostEl.remove();
@@ -232,6 +386,10 @@ export class PlayerReplacer {
     hostEl.style.inset = '0';
     hostEl.style.width = '100%';
     hostEl.style.height = '100%';
+    hostEl.style.maxWidth = '100%';
+    hostEl.style.maxHeight = '100%';
+    hostEl.style.overflow = 'hidden';
+    hostEl.style.boxSizing = 'border-box';
     hostEl.style.zIndex = '9999';
     hostEl.style.background = '#000';
 
@@ -247,8 +405,79 @@ export class PlayerReplacer {
     });
     this.containerObserver.observe(container, { childList: true, subtree: true });
 
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => {
+        this.syncHostBounds();
+      });
+      this.resizeObserver.observe(container);
+      const outerWrapper = container.closest<HTMLElement>('.channel-root__player');
+      if (outerWrapper && outerWrapper !== container) {
+        this.resizeObserver.observe(outerWrapper);
+      }
+    }
+    window.addEventListener('resize', this.onWindowResize);
+    document.addEventListener('fullscreenchange', this.onFullscreenChange);
+    this.syncHostBounds();
+
     this.onContainerReady(hostEl);
     return true;
+  }
+
+  /**
+   * Clamps `#btp-player-host` to both horizontal and vertical visible bounds
+   * in normal mode so the player never overflows vertically when the window is wide & short,
+   * allowing `<video>` (`object-fit: contain`) to render clean pillarbox bars on the sides.
+   */
+  private syncHostBounds(): void {
+    if (this.destroyed || !this.hostEl || !this.containerEl) {
+      return;
+    }
+
+    const isFullscreen =
+      document.fullscreenElement === this.hostEl ||
+      (document.fullscreenElement !== null &&
+        document.fullscreenElement.contains(this.hostEl));
+    const isTheater = document.documentElement.classList.contains(THEATER_CLASS);
+
+    if (isFullscreen || isTheater) {
+      this.hostEl.style.width = '100%';
+      this.hostEl.style.height = '100%';
+      return;
+    }
+
+    const candidates: number[] = [];
+    if (this.containerEl.clientHeight > 0) {
+      candidates.push(this.containerEl.clientHeight);
+    }
+
+    const persistentEl = this.containerEl.closest<HTMLElement>('.persistent-player');
+    if (persistentEl && persistentEl.clientHeight > 0) {
+      candidates.push(persistentEl.clientHeight);
+    }
+
+    const channelPlayerEl = this.containerEl.closest<HTMLElement>(
+      '.channel-root__player'
+    );
+    if (channelPlayerEl && channelPlayerEl.clientHeight > 0) {
+      candidates.push(channelPlayerEl.clientHeight);
+    }
+
+    const rect = this.containerEl.getBoundingClientRect();
+    if (window.innerHeight > 0 && Number.isFinite(rect.top)) {
+      const visibleViewportHeight = Math.max(
+        200,
+        Math.floor(window.innerHeight - Math.max(0, rect.top))
+      );
+      candidates.push(visibleViewportHeight);
+    }
+
+    this.hostEl.style.width = '100%';
+    if (candidates.length > 0) {
+      const clampedHeight = Math.max(180, Math.floor(Math.min(...candidates)));
+      this.hostEl.style.height = `${clampedHeight}px`;
+    } else {
+      this.hostEl.style.height = '100%';
+    }
   }
 
   private neutralizeContainerContents(container: HTMLElement): void {

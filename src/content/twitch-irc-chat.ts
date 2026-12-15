@@ -1,7 +1,7 @@
+import { resolveTwitchUsernameColor } from '../shared/constants';
 import type { ChatFragment, ChatMessage } from '../shared/types';
 
 const TWITCH_IRC_WS_URL = 'wss://irc-ws.chat.twitch.tv:443';
-const DEFAULT_AUTHOR_COLOR = '#bf94ff';
 
 function unescapeTagValue(raw: string): string {
   return raw
@@ -153,7 +153,7 @@ export function parseIrcPrivmsg(rawLine: string): ChatMessage | null {
   }
 
   const author = tags['display-name']?.trim() || prefixLogin || 'Viewer';
-  const authorColor = tags.color?.trim() || DEFAULT_AUTHOR_COLOR;
+  const authorColor = resolveTwitchUsernameColor(author, tags.color);
   const id =
     tags.id?.trim() || `irc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 

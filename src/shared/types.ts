@@ -14,7 +14,9 @@ export type ChatOverlayPosition =
   | 'bottom-right'
   | 'top-left'
   | 'top-right'
-  | 'right-column';
+  | 'right-column'
+  | 'left-column'
+  | 'free';
 
 export interface ChatBadge {
   src: string;
@@ -85,6 +87,9 @@ export interface PlayerSettings {
   chatOverlayOpacity: number;
   chatOverlayFontSize: number;
   chatOverlayWidth: number;
+  chatOverlayHeight: number;
+  chatOverlayX: number;
+  chatOverlayY: number;
   chatOverlayFadeSeconds: number;
   chatOverlayMaxMessages: number;
   chatOverlayFullscreenOnly: boolean;

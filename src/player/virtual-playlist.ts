@@ -199,3 +199,50 @@ export function parseMediaPlaylistSegments(
 
   return result;
 }
+
+/**
+ * Promotes the first `#EXT-X-TWITCH-PREFETCH:` segment into a standard `#EXTINF`
+ * entry and strips trailing prefetch hints so stock `hls.js` can pull the active
+ * live chunk immediately (~2s lower latency) in ultra-low latency mode.
+ */
+export function promoteTwitchPrefetch(m3u8Text: string): string {
+  if (
+    !m3u8Text.includes('#EXT-X-TWITCH-PREFETCH:') ||
+    m3u8Text.includes('#EXT-X-MAP:') ||
+    /stitched-ad|x-tv-twitch-ad/i.test(m3u8Text)
+  ) {
+    return m3u8Text;
+  }
+
+  const lines = m3u8Text.split(/\r?\n/);
+  let lastDuration = '2.000';
+  for (const line of lines) {
+    if (line.startsWith('#EXTINF:')) {
+      const durPart = line.slice('#EXTINF:'.length).split(',')[0].trim();
+      const parsed = Number.parseFloat(durPart);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        lastDuration = parsed.toFixed(3);
+      }
+    }
+  }
+
+  const output: string[] = [];
+  let promotedFirst = false;
+
+  for (const line of lines) {
+    if (line.startsWith('#EXT-X-TWITCH-PREFETCH:')) {
+      if (!promotedFirst) {
+        const uri = line.slice('#EXT-X-TWITCH-PREFETCH:'.length).trim();
+        if (uri && !lines.includes(uri)) {
+          output.push(`#EXTINF:${lastDuration},`);
+          output.push(uri);
+          promotedFirst = true;
+        }
+      }
+      continue;
+    }
+    output.push(line);
+  }
+
+  return output.join('\n');
+}

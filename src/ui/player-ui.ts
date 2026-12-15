@@ -172,6 +172,10 @@ export class PlayerUI {
     opacityValueEl: HTMLSpanElement;
     fontSizeRange: HTMLInputElement;
     fontSizeValueEl: HTMLSpanElement;
+    heightRange: HTMLInputElement;
+    heightValueEl: HTMLSpanElement;
+    maxMessagesRange: HTMLInputElement;
+    maxMessagesValueEl: HTMLSpanElement;
     fadeRange: HTMLInputElement;
     fadeValueEl: HTMLSpanElement;
     fullscreenCheckbox: HTMLInputElement;
@@ -227,20 +231,40 @@ export class PlayerUI {
     this.rootEl = document.createElement('div');
     this.rootEl.className = 'btp-root';
 
-    // Video element
+    // Video element in Light DOM (slotted into Shadow DOM) so browser enhancers
+    // like Opera GX RGX can detect and process the video element directly.
     this.videoEl = document.createElement('video');
     this.videoEl.className = 'btp-video';
+    this.videoEl.setAttribute('slot', 'video');
     this.videoEl.playsInline = true;
     this.videoEl.autoplay = true;
     this.videoEl.volume = this.settings.volume;
     this.videoEl.muted = this.settings.muted;
+    this.videoEl.style.position = 'absolute';
+    this.videoEl.style.inset = '0';
+    this.videoEl.style.width = '100%';
+    this.videoEl.style.height = '100%';
+    this.videoEl.style.maxWidth = '100%';
+    this.videoEl.style.maxHeight = '100%';
+    this.videoEl.style.objectFit = 'contain';
+    this.videoEl.style.background = '#000';
+    this.videoEl.style.display = 'block';
+    this.hostElement.appendChild(this.videoEl);
+
+    const videoSlotEl = document.createElement('slot');
+    videoSlotEl.name = 'video';
+    videoSlotEl.className = 'btp-video-slot';
 
     this.clickSurfaceEl = document.createElement('div');
     this.clickSurfaceEl.className = 'btp-click-surface';
 
     this.chatLayerEl = document.createElement('div');
     this.chatLayerEl.className = 'btp-chat-layer';
-    this.chatOverlay = new ChatOverlay(this.chatLayerEl, this.settings);
+    this.chatOverlay = new ChatOverlay(
+      this.chatLayerEl,
+      this.settings,
+      (partial) => this.applyLocalSettingsPatch(partial)
+    );
 
     // Center HUD flash
     this.centerHudEl = document.createElement('div');
@@ -563,7 +587,7 @@ export class PlayerUI {
     this.controlsBarEl.append(timelineHost, controlsRow);
 
     this.rootEl.append(
-      this.videoEl,
+      videoSlotEl,
       this.clickSurfaceEl,
       this.chatLayerEl,
       this.centerHudEl,
@@ -598,7 +622,7 @@ export class PlayerUI {
 
     document.addEventListener('fullscreenchange', this.handleFullscreenChange);
     document.addEventListener('click', this.handleDocumentClick);
-    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keydown', this.handleKeyDown, true);
   }
 
   private readonly handleSurfaceClick = (): void => {
@@ -665,7 +689,10 @@ export class PlayerUI {
   };
 
   private readonly handleFullscreenChange = (): void => {
-    const isFs = document.fullscreenElement === this.hostElement;
+    const fsEl = document.fullscreenElement;
+    const isFs = Boolean(
+      fsEl && (fsEl === this.hostElement || fsEl.contains(this.hostElement))
+    );
     setSvgPath(
       this.fullscreenIcon,
       isFs ? ICON_PATHS.fullscreenExit : ICON_PATHS.fullscreenEnter
@@ -698,19 +725,27 @@ export class PlayerUI {
 
     if (key === ' ' || e.code === 'Space' || key === 'k' || key === 'K') {
       e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
       this.callbacks.onTogglePlay();
       this.flashCenterHud(this.isPaused ? 'play' : 'pause');
       this.handleUserActivity();
     } else if (key === 'ArrowLeft' || key === 'j' || key === 'J') {
       e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
       this.callbacks.onSeekRelative(-10);
       this.handleUserActivity();
     } else if (key === 'ArrowRight' || key === 'l' || key === 'L') {
       e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
       this.callbacks.onSeekRelative(10);
       this.handleUserActivity();
     } else if (key === 'ArrowUp') {
       e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
       const base = this.videoEl.muted ? 0 : this.settings.volume;
       const nextVol = Math.round(Math.min(1, Math.max(0, base + 0.05)) * 100) / 100;
       this.settings.volume = nextVol;
@@ -722,6 +757,8 @@ export class PlayerUI {
       this.handleUserActivity();
     } else if (key === 'ArrowDown') {
       e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
       const base = this.videoEl.muted ? 0 : this.settings.volume;
       const nextVol = Math.round(Math.min(1, Math.max(0, base - 0.05)) * 100) / 100;
       this.settings.volume = nextVol;
@@ -730,15 +767,27 @@ export class PlayerUI {
       this.callbacks.onVolumeChange(nextVol);
       this.handleUserActivity();
     } else if (key === 'm' || key === 'M') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
       this.callbacks.onMuteToggle();
       this.handleUserActivity();
     } else if (key === 'f' || key === 'F') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
       this.toggleFullscreen();
       this.handleUserActivity();
     } else if (key === 't' || key === 'T') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
       this.callbacks.onTheaterToggle();
       this.handleUserActivity();
     } else if (key === 's' || key === 'S') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
       this.toggleStats();
       this.handleUserActivity();
     }
@@ -752,10 +801,12 @@ export class PlayerUI {
   }
 
   private toggleFullscreen(): void {
-    if (document.fullscreenElement === this.hostElement) {
-      void document.exitFullscreen?.();
+    if (document.fullscreenElement) {
+      if (typeof document.exitFullscreen === 'function') {
+        void document.exitFullscreen().catch(() => {});
+      }
     } else if (typeof this.hostElement.requestFullscreen === 'function') {
-      void this.hostElement.requestFullscreen();
+      void this.hostElement.requestFullscreen().catch(() => {});
     }
   }
 
@@ -1013,6 +1064,18 @@ export class PlayerUI {
       this.applyLocalSettingsPatch({ chatOverlayFontSize: size });
     });
 
+    const heightCtrl = createRangeRow('Altezza', 140, 1000, 10, 'Altezza chat su schermo');
+    heightCtrl.input.addEventListener('input', () => {
+      const height = Number(heightCtrl.input.value);
+      this.applyLocalSettingsPatch({ chatOverlayHeight: height });
+    });
+
+    const maxMsgCtrl = createRangeRow('Max messaggi', 3, 60, 1, 'Numero massimo di messaggi visibili');
+    maxMsgCtrl.input.addEventListener('input', () => {
+      const count = Number(maxMsgCtrl.input.value);
+      this.applyLocalSettingsPatch({ chatOverlayMaxMessages: count });
+    });
+
     const fadeCtrl = createRangeRow('Dissolvenza', 4, 30, 1, 'Durata dissolvenza chat');
     fadeCtrl.input.addEventListener('input', () => {
       const sec = Number(fadeCtrl.input.value);
@@ -1038,6 +1101,8 @@ export class PlayerUI {
       posRow,
       opacityCtrl.row,
       fontSizeCtrl.row,
+      heightCtrl.row,
+      maxMsgCtrl.row,
       fadeCtrl.row,
       fullscreenRow
     );
@@ -1050,6 +1115,10 @@ export class PlayerUI {
       opacityValueEl: opacityCtrl.valueSpan,
       fontSizeRange: fontSizeCtrl.input,
       fontSizeValueEl: fontSizeCtrl.valueSpan,
+      heightRange: heightCtrl.input,
+      heightValueEl: heightCtrl.valueSpan,
+      maxMessagesRange: maxMsgCtrl.input,
+      maxMessagesValueEl: maxMsgCtrl.valueSpan,
       fadeRange: fadeCtrl.input,
       fadeValueEl: fadeCtrl.valueSpan,
       fullscreenCheckbox,
@@ -1068,6 +1137,10 @@ export class PlayerUI {
     controls.opacityValueEl.textContent = `${opacityPct}%`;
     controls.fontSizeRange.value = String(this.settings.chatOverlayFontSize);
     controls.fontSizeValueEl.textContent = `${this.settings.chatOverlayFontSize}px`;
+    controls.heightRange.value = String(this.settings.chatOverlayHeight);
+    controls.heightValueEl.textContent = `${this.settings.chatOverlayHeight}px`;
+    controls.maxMessagesRange.value = String(this.settings.chatOverlayMaxMessages);
+    controls.maxMessagesValueEl.textContent = String(this.settings.chatOverlayMaxMessages);
     controls.fadeRange.value = String(this.settings.chatOverlayFadeSeconds);
     controls.fadeValueEl.textContent = `${this.settings.chatOverlayFadeSeconds}s`;
     controls.fullscreenCheckbox.checked = this.settings.chatOverlayFullscreenOnly;
@@ -1366,10 +1439,11 @@ export class PlayerUI {
 
     document.removeEventListener('fullscreenchange', this.handleFullscreenChange);
     document.removeEventListener('click', this.handleDocumentClick);
-    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keydown', this.handleKeyDown, true);
 
     this.chatOverlay.destroy();
     this.timeline.destroy();
+    this.videoEl.remove();
     this.shadow.replaceChildren();
   }
 }

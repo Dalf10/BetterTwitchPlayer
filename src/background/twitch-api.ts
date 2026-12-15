@@ -1,4 +1,5 @@
 import {
+  resolveTwitchUsernameColor,
   TWITCH_CLIENT_ID,
   TWITCH_GQL_ENDPOINT,
   TWITCH_USHER_BASE,
@@ -661,6 +662,8 @@ export async function fetchVodCommentsAtOffset(
       }
     }
 
+    const author =
+      node.commenter?.displayName || node.commenter?.login || 'Viewer';
     comments.push({
       id: node.id,
       contentOffsetSeconds:
@@ -668,8 +671,8 @@ export async function fetchVodCommentsAtOffset(
         Number.isFinite(node.contentOffsetSeconds)
           ? node.contentOffsetSeconds
           : 0,
-      author: node.commenter?.displayName || node.commenter?.login || 'Viewer',
-      authorColor: node.message?.userColor || '#bf94ff',
+      author,
+      authorColor: resolveTwitchUsernameColor(author, node.message?.userColor),
       fragments,
     });
   }

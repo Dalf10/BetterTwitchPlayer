@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { parseIrcPrivmsg } from '../src/content/twitch-irc-chat';
+import {
+  resolveTwitchUsernameColor,
+  TWITCH_DEFAULT_CHAT_COLORS,
+} from '../src/shared/constants';
 
 describe('parseIrcPrivmsg', () => {
   it('parses IRCv3 tags, author color, and Twitch emotes into ChatMessage', () => {
@@ -37,7 +41,8 @@ describe('parseIrcPrivmsg', () => {
     const msg = parseIrcPrivmsg(raw);
     expect(msg).not.toBeNull();
     expect(msg?.author).toBe('viewer99');
-    expect(msg?.authorColor).toBe('#bf94ff');
+    expect(msg?.authorColor).toBe(resolveTwitchUsernameColor('viewer99'));
+    expect(TWITCH_DEFAULT_CHAT_COLORS).toContain(msg?.authorColor);
     expect(msg?.isAction).toBe(true);
     expect(msg?.fragments).toEqual([{ type: 'text', text: 'dances in chat' }]);
   });

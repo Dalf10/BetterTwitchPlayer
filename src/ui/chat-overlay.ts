@@ -1,12 +1,12 @@
+import { resolveTwitchUsernameColor } from '../shared/constants';
 import type { ChatMessage, PlayerSettings } from '../shared/types';
 
-const DEFAULT_AUTHOR_COLOR = '#bf94ff';
 const FADE_OUT_TRANSITION_MS = 450;
 const MARQUEE_LANE_COUNT = 6;
 const MARQUEE_LANE_TOP_OFFSET_PX = 16;
 const MARQUEE_LANE_HEIGHT_PX = 34;
 const MARQUEE_FALLBACK_TIMEOUT_MS = 9000;
-const RECENT_BUFFER_LIMIT = 15;
+const RECENT_BUFFER_LIMIT = 60;
 
 function isAllowedImageUrl(raw: string): boolean {
   if (!raw) {
@@ -24,8 +24,21 @@ function isAllowedImageUrl(raw: string): boolean {
  * Renders and manages the customizable in-player chat overlay across
  * `off`, `fade`, `transparent`, `glass`, and `marquee` display modes.
  */
+interface DragInteractionState {
+  mode: 'drag' | 'resize';
+  startClientX: number;
+  startClientY: number;
+  startXPercent: number;
+  startYPercent: number;
+  startWidth: number;
+  startHeight: number;
+  hasMoved: boolean;
+}
+
 export class ChatOverlay {
   private readonly root: HTMLDivElement;
+  private readonly resizeHandleEl: HTMLDivElement;
+  private readonly onLayoutChange?: (partial: Partial<PlayerSettings>) => void;
   private settings: PlayerSettings;
   private isFullscreen = false;
   private destroyed = false;
@@ -35,10 +48,42 @@ export class ChatOverlay {
   private readonly laneLastUsed = new Array<number>(MARQUEE_LANE_COUNT).fill(0);
   private readonly recentMessages: ChatMessage[] = [];
   private marqueeSeq = 0;
+  private interaction: DragInteractionState | null = null;
+  private readonly boundRootPointerDown: (e: PointerEvent) => void;
+  private readonly boundHandlePointerDown: (e: PointerEvent) => void;
+  private readonly boundRootClick: (e: MouseEvent) => void;
+  private readonly boundWindowPointerMove: (e: PointerEvent) => void;
+  private readonly boundWindowPointerUp: (e: PointerEvent) => void;
 
-  constructor(container: HTMLElement, initialSettings: PlayerSettings) {
+  constructor(
+    container: HTMLElement,
+    initialSettings: PlayerSettings,
+    onLayoutChange?: (partial: Partial<PlayerSettings>) => void
+  ) {
     this.settings = { ...initialSettings };
+    this.onLayoutChange = onLayoutChange;
     this.root = document.createElement('div');
+    this.resizeHandleEl = document.createElement('div');
+    this.resizeHandleEl.className = 'btp-chat-resize-handle';
+    this.resizeHandleEl.title = 'Trascina per ridimensionare';
+
+    this.boundRootPointerDown = (e) => this.handleRootPointerDown(e);
+    this.boundHandlePointerDown = (e) => this.handleResizePointerDown(e);
+    this.boundRootClick = (e) => {
+      if (this.isFreeDraggable()) {
+        e.stopPropagation();
+      }
+    };
+    this.boundWindowPointerMove = (e) => this.handleWindowPointerMove(e);
+    this.boundWindowPointerUp = () => this.finishInteraction();
+
+    this.root.addEventListener('pointerdown', this.boundRootPointerDown);
+    this.root.addEventListener('click', this.boundRootClick);
+    this.resizeHandleEl.addEventListener(
+      'pointerdown',
+      this.boundHandlePointerDown
+    );
+
     this.applyAppearance();
     container.appendChild(this.root);
   }
@@ -73,6 +118,183 @@ export class ChatOverlay {
       '--btp-chat-width',
       `${this.settings.chatOverlayWidth}px`
     );
+    this.root.style.setProperty(
+      '--btp-chat-height',
+      `${this.settings.chatOverlayHeight}px`
+    );
+    this.root.style.setProperty(
+      '--btp-chat-x',
+      `${this.settings.chatOverlayX}%`
+    );
+    this.root.style.setProperty(
+      '--btp-chat-y',
+      `${this.settings.chatOverlayY}%`
+    );
+    this.syncResizeHandle();
+  }
+
+  private isFreeDraggable(): boolean {
+    return (
+      !this.destroyed &&
+      this.settings.chatOverlayPosition === 'free' &&
+      this.settings.chatOverlayStyle !== 'off' &&
+      this.settings.chatOverlayStyle !== 'marquee'
+    );
+  }
+
+  private syncResizeHandle(): void {
+    if (this.isFreeDraggable()) {
+      if (this.resizeHandleEl.parentElement !== this.root) {
+        this.root.appendChild(this.resizeHandleEl);
+      }
+      return;
+    }
+    if (this.resizeHandleEl.parentElement) {
+      this.resizeHandleEl.remove();
+    }
+  }
+
+  private getMessageChildren(): Element[] {
+    return Array.from(this.root.children).filter(
+      (child) => child !== this.resizeHandleEl
+    );
+  }
+
+  private getContainerBounds(): { width: number; height: number } {
+    const rect = this.root.parentElement?.getBoundingClientRect();
+    if (rect && rect.width > 0 && rect.height > 0) {
+      return { width: rect.width, height: rect.height };
+    }
+    return { width: 1280, height: 720 };
+  }
+
+  private handleRootPointerDown(e: PointerEvent): void {
+    if (!this.isFreeDraggable()) {
+      return;
+    }
+    if (typeof e.button === 'number' && e.button !== 0) {
+      return;
+    }
+    if (
+      e.target === this.resizeHandleEl ||
+      (e.target instanceof Element && this.resizeHandleEl.contains(e.target))
+    ) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    this.beginInteraction('drag', e);
+  }
+
+  private handleResizePointerDown(e: PointerEvent): void {
+    if (!this.isFreeDraggable()) {
+      return;
+    }
+    if (typeof e.button === 'number' && e.button !== 0) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    this.beginInteraction('resize', e);
+  }
+
+  private beginInteraction(mode: 'drag' | 'resize', e: PointerEvent): void {
+    this.finishInteraction();
+    this.interaction = {
+      mode,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startXPercent: this.settings.chatOverlayX,
+      startYPercent: this.settings.chatOverlayY,
+      startWidth: this.settings.chatOverlayWidth,
+      startHeight: this.settings.chatOverlayHeight,
+      hasMoved: false,
+    };
+    this.root.classList.add('btp-chat-dragging');
+    window.addEventListener('pointermove', this.boundWindowPointerMove);
+    window.addEventListener('pointerup', this.boundWindowPointerUp);
+    window.addEventListener('pointercancel', this.boundWindowPointerUp);
+  }
+
+  private handleWindowPointerMove(e: PointerEvent): void {
+    if (!this.interaction) {
+      return;
+    }
+    const dx = e.clientX - this.interaction.startClientX;
+    const dy = e.clientY - this.interaction.startClientY;
+    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+      this.interaction.hasMoved = true;
+    }
+
+    if (this.interaction.mode === 'drag') {
+      const bounds = this.getContainerBounds();
+      const widthPct = (this.settings.chatOverlayWidth / bounds.width) * 100;
+      const heightPct =
+        (this.settings.chatOverlayHeight / bounds.height) * 100;
+      const maxX = Math.min(95, Math.max(10, 100 - widthPct));
+      const maxY = Math.min(90, Math.max(10, 100 - heightPct));
+      const nextX = Math.min(
+        maxX,
+        Math.max(
+          0,
+          this.interaction.startXPercent + (dx / bounds.width) * 100
+        )
+      );
+      const nextY = Math.min(
+        maxY,
+        Math.max(
+          0,
+          this.interaction.startYPercent + (dy / bounds.height) * 100
+        )
+      );
+      this.settings.chatOverlayX = Math.round(nextX * 10) / 10;
+      this.settings.chatOverlayY = Math.round(nextY * 10) / 10;
+      this.root.style.setProperty(
+        '--btp-chat-x',
+        `${this.settings.chatOverlayX}%`
+      );
+      this.root.style.setProperty(
+        '--btp-chat-y',
+        `${this.settings.chatOverlayY}%`
+      );
+      return;
+    }
+
+    const nextWidth = Math.round(
+      Math.min(640, Math.max(220, this.interaction.startWidth + dx))
+    );
+    const nextHeight = Math.round(
+      Math.min(1000, Math.max(140, this.interaction.startHeight + dy))
+    );
+    this.settings.chatOverlayWidth = nextWidth;
+    this.settings.chatOverlayHeight = nextHeight;
+    this.root.style.setProperty('--btp-chat-width', `${nextWidth}px`);
+    this.root.style.setProperty('--btp-chat-height', `${nextHeight}px`);
+  }
+
+  private finishInteraction(): void {
+    window.removeEventListener('pointermove', this.boundWindowPointerMove);
+    window.removeEventListener('pointerup', this.boundWindowPointerUp);
+    window.removeEventListener('pointercancel', this.boundWindowPointerUp);
+    this.root.classList.remove('btp-chat-dragging');
+
+    const current = this.interaction;
+    this.interaction = null;
+    if (!current || !current.hasMoved || this.destroyed) {
+      return;
+    }
+
+    if (current.mode === 'drag') {
+      this.onLayoutChange?.({
+        chatOverlayX: this.settings.chatOverlayX,
+        chatOverlayY: this.settings.chatOverlayY,
+      });
+    } else {
+      this.onLayoutChange?.({
+        chatOverlayWidth: this.settings.chatOverlayWidth,
+        chatOverlayHeight: this.settings.chatOverlayHeight,
+      });
+    }
   }
 
   private buildMessageElement(msg: ChatMessage): HTMLDivElement {
@@ -95,7 +317,7 @@ export class ChatOverlay {
     const authorEl = document.createElement('span');
     authorEl.className = 'btp-chat-author';
     authorEl.textContent = msg.author;
-    authorEl.style.color = msg.authorColor || DEFAULT_AUTHOR_COLOR;
+    authorEl.style.color = resolveTwitchUsernameColor(msg.author, msg.authorColor);
     msgEl.appendChild(authorEl);
 
     msgEl.appendChild(document.createTextNode(msg.isAction ? ' ' : ': '));
@@ -120,13 +342,14 @@ export class ChatOverlay {
 
   private trimOldestMessages(maxCount: number): void {
     const limit = Math.max(1, maxCount);
-    while (this.root.children.length > limit) {
-      const oldest = this.root.firstElementChild;
-      if (!oldest) {
-        break;
-      }
+    const messages = this.getMessageChildren();
+    let overflow = messages.length - limit;
+    let index = 0;
+    while (overflow > 0 && index < messages.length) {
+      const oldest = messages[index++];
       this.cleanupElement(oldest);
       oldest.remove();
+      overflow -= 1;
     }
   }
 
@@ -357,6 +580,7 @@ export class ChatOverlay {
     this.laneLastUsed.fill(0);
     this.marqueeSeq = 0;
     this.root.replaceChildren();
+    this.syncResizeHandle();
   }
 
   /**
@@ -367,6 +591,13 @@ export class ChatOverlay {
       return;
     }
     this.destroyed = true;
+    this.finishInteraction();
+    this.root.removeEventListener('pointerdown', this.boundRootPointerDown);
+    this.root.removeEventListener('click', this.boundRootClick);
+    this.resizeHandleEl.removeEventListener(
+      'pointerdown',
+      this.boundHandlePointerDown
+    );
     this.clear();
     this.root.remove();
   }
