@@ -202,6 +202,7 @@ export class PlayerUI {
   private readonly timeline: HybridTimeline;
 
   private settings: PlayerSettings;
+  private lastActiveChatOverlayStyle: Exclude<ChatOverlayStyle, 'off'> = 'glass';
   private levels: QualityLevel[] = [];
   private currentLevel = -1;
   private currentRate = 1;
@@ -222,6 +223,9 @@ export class PlayerUI {
     this.hostElement = hostElement;
     this.callbacks = callbacks;
     this.settings = { ...initialSettings };
+    if (this.settings.chatOverlayStyle !== 'off') {
+      this.lastActiveChatOverlayStyle = this.settings.chatOverlayStyle;
+    }
 
     this.shadow = hostElement.shadowRoot ?? hostElement.attachShadow({ mode: 'open' });
     this.shadow.replaceChildren();
@@ -533,7 +537,7 @@ export class PlayerUI {
     this.chatBtn = document.createElement('button');
     this.chatBtn.type = 'button';
     this.chatBtn.className = 'btp-icon-btn';
-    this.chatBtn.title = 'Chat su schermo';
+    this.chatBtn.title = 'Chat su schermo (C)';
     this.chatBtn.setAttribute('aria-label', 'Chat su schermo');
     this.chatBtn.appendChild(createSvgIcon(ICON_PATHS.chat));
     this.chatBtn.addEventListener('click', (e) => {
@@ -810,8 +814,25 @@ export class PlayerUI {
       e.stopImmediatePropagation();
       this.toggleStats();
       this.handleUserActivity();
+    } else if (key === 'c' || key === 'C') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      this.toggleChatOverlay();
+      this.handleUserActivity();
     }
   };
+
+  private toggleChatOverlay(): void {
+    if (this.settings.chatOverlayStyle !== 'off') {
+      this.lastActiveChatOverlayStyle = this.settings.chatOverlayStyle;
+      this.applyLocalSettingsPatch({ chatOverlayStyle: 'off' });
+    } else {
+      this.applyLocalSettingsPatch({
+        chatOverlayStyle: this.lastActiveChatOverlayStyle,
+      });
+    }
+  }
 
   private toggleStats(): void {
     const next = !this.settings.showStats;
@@ -1168,6 +1189,9 @@ export class PlayerUI {
 
   private applyLocalSettingsPatch(partial: Partial<PlayerSettings>): void {
     this.settings = { ...this.settings, ...partial };
+    if (this.settings.chatOverlayStyle !== 'off') {
+      this.lastActiveChatOverlayStyle = this.settings.chatOverlayStyle;
+    }
     this.syncChatPopoverControls();
     this.chatOverlay.updateSettings(this.settings);
     this.callbacks.onSettingsPatch?.(partial);
@@ -1462,6 +1486,9 @@ export class PlayerUI {
       return;
     }
     this.settings = { ...settings };
+    if (this.settings.chatOverlayStyle !== 'off') {
+      this.lastActiveChatOverlayStyle = this.settings.chatOverlayStyle;
+    }
     this.applySettingsToUI();
   }
 

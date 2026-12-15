@@ -106,10 +106,11 @@ export const PLAYER_STYLES = `
   left: auto;
   right: 16px;
   bottom: 72px;
-  width: var(--btp-chat-width, 340px);
-  height: auto;
-  max-height: min(var(--btp-chat-height, 320px), calc(100% - 88px));
+  width: min(var(--btp-chat-width, 340px), calc(100% - 32px));
+  height: min(var(--btp-chat-height, 320px), calc(100% - 88px));
+  max-height: calc(100% - 88px);
   justify-content: flex-end;
+  box-sizing: border-box;
 }
 
 .btp-chat-pos-bottom-left {
@@ -117,10 +118,11 @@ export const PLAYER_STYLES = `
   right: auto;
   left: 16px;
   bottom: 72px;
-  width: var(--btp-chat-width, 340px);
-  height: auto;
-  max-height: min(var(--btp-chat-height, 320px), calc(100% - 88px));
+  width: min(var(--btp-chat-width, 340px), calc(100% - 32px));
+  height: min(var(--btp-chat-height, 320px), calc(100% - 88px));
+  max-height: calc(100% - 88px);
   justify-content: flex-end;
+  box-sizing: border-box;
 }
 
 .btp-chat-pos-top-right {
@@ -128,9 +130,10 @@ export const PLAYER_STYLES = `
   left: auto;
   right: 16px;
   top: 16px;
-  width: var(--btp-chat-width, 340px);
-  height: auto;
-  max-height: min(var(--btp-chat-height, 320px), calc(100% - 88px));
+  width: min(var(--btp-chat-width, 340px), calc(100% - 32px));
+  height: min(var(--btp-chat-height, 320px), calc(100% - 88px));
+  max-height: calc(100% - 88px);
+  box-sizing: border-box;
 }
 
 .btp-chat-pos-top-left {
@@ -138,9 +141,10 @@ export const PLAYER_STYLES = `
   right: auto;
   left: 16px;
   top: 16px;
-  width: var(--btp-chat-width, 340px);
-  height: auto;
-  max-height: min(var(--btp-chat-height, 320px), calc(100% - 88px));
+  width: min(var(--btp-chat-width, 340px), calc(100% - 32px));
+  height: min(var(--btp-chat-height, 320px), calc(100% - 88px));
+  max-height: calc(100% - 88px);
+  box-sizing: border-box;
 }
 
 .btp-chat-pos-right-column {
@@ -148,10 +152,12 @@ export const PLAYER_STYLES = `
   right: 12px;
   top: 12px;
   bottom: 72px;
-  width: var(--btp-chat-width, 340px);
+  width: min(var(--btp-chat-width, 340px), calc(100% - 24px));
+  max-width: calc(100% - 24px);
   height: auto;
   max-height: none;
   justify-content: flex-end;
+  box-sizing: border-box;
 }
 
 .btp-chat-pos-left-column {
@@ -159,17 +165,25 @@ export const PLAYER_STYLES = `
   left: 12px;
   top: 12px;
   bottom: 72px;
-  width: var(--btp-chat-width, 340px);
+  width: min(var(--btp-chat-width, 340px), calc(100% - 24px));
+  max-width: calc(100% - 24px);
   height: auto;
   max-height: none;
   justify-content: flex-end;
+  box-sizing: border-box;
 }
 
 .btp-chat-pos-free {
-  left: var(--btp-chat-x, 68%);
-  top: var(--btp-chat-y, 28%);
-  width: var(--btp-chat-width, 340px);
-  height: var(--btp-chat-height, 320px);
+  left: min(
+    var(--btp-chat-x, 68%),
+    max(12px, calc(100% - var(--btp-chat-width, 340px) - 12px))
+  );
+  top: min(
+    var(--btp-chat-y, 28%),
+    max(12px, calc(100% - var(--btp-chat-height, 320px) - 12px))
+  );
+  width: min(var(--btp-chat-width, 340px), calc(100% - 24px));
+  height: min(var(--btp-chat-height, 320px), calc(100% - 24px));
   max-height: calc(100% - 24px);
   max-width: calc(100% - 24px);
   justify-content: flex-end;
@@ -185,27 +199,31 @@ export const PLAYER_STYLES = `
   outline-offset: 2px;
 }
 
-.btp-chat-pos-free.btp-chat-dragging {
-  cursor: grabbing;
+.btp-chat-overlay.btp-chat-dragging {
   user-select: none;
   outline: 1px solid var(--btp-accent, #9147ff);
   outline-offset: 2px;
 }
 
+.btp-chat-pos-free.btp-chat-dragging {
+  cursor: grabbing;
+}
+
 .btp-chat-resize-handle {
+  --btp-resize-angle: 135deg;
   position: absolute;
   right: 2px;
   bottom: 2px;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   cursor: nwse-resize;
   z-index: 2;
   pointer-events: auto;
-  opacity: 0.55;
+  opacity: 0.45;
   border-radius: 3px;
   touch-action: none;
   background: linear-gradient(
-    135deg,
+    var(--btp-resize-angle),
     transparent 40%,
     rgba(255, 255, 255, 0.45) 40%,
     rgba(255, 255, 255, 0.45) 52%,
@@ -218,17 +236,107 @@ export const PLAYER_STYLES = `
   transition: opacity 0.15s ease;
 }
 
+.btp-chat-pos-bottom-right .btp-chat-resize-handle {
+  --btp-resize-angle: 315deg;
+  left: 2px;
+  top: 2px;
+  right: auto;
+  bottom: auto;
+  cursor: nwse-resize;
+}
+
+.btp-chat-pos-bottom-left .btp-chat-resize-handle {
+  --btp-resize-angle: 45deg;
+  right: 2px;
+  top: 2px;
+  left: auto;
+  bottom: auto;
+  cursor: nesw-resize;
+}
+
+.btp-chat-pos-top-right .btp-chat-resize-handle {
+  --btp-resize-angle: 225deg;
+  left: 2px;
+  bottom: 2px;
+  right: auto;
+  top: auto;
+  cursor: nesw-resize;
+}
+
+.btp-chat-pos-right-column .btp-chat-resize-handle {
+  left: 0;
+  top: 50%;
+  right: auto;
+  bottom: auto;
+  transform: translateY(-50%);
+  width: 10px;
+  height: 48px;
+  cursor: ew-resize;
+  background: linear-gradient(
+    90deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.45) 20%,
+    rgba(255, 255, 255, 0.45) 38%,
+    transparent 38%,
+    transparent 62%,
+    rgba(255, 255, 255, 0.65) 62%,
+    rgba(255, 255, 255, 0.65) 80%,
+    transparent 80%
+  );
+}
+
+.btp-chat-pos-left-column .btp-chat-resize-handle {
+  right: 0;
+  top: 50%;
+  left: auto;
+  bottom: auto;
+  transform: translateY(-50%);
+  width: 10px;
+  height: 48px;
+  cursor: ew-resize;
+  background: linear-gradient(
+    90deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.45) 20%,
+    rgba(255, 255, 255, 0.45) 38%,
+    transparent 38%,
+    transparent 62%,
+    rgba(255, 255, 255, 0.65) 62%,
+    rgba(255, 255, 255, 0.65) 80%,
+    transparent 80%
+  );
+}
+
 .btp-chat-pos-free:hover .btp-chat-resize-handle,
+.btp-chat-overlay.btp-chat-dragging .btp-chat-resize-handle,
 .btp-chat-resize-handle:hover {
   opacity: 1;
   background: linear-gradient(
-    135deg,
+    var(--btp-resize-angle),
     transparent 40%,
     var(--btp-accent, #9147ff) 40%,
     var(--btp-accent, #9147ff) 52%,
     transparent 52%,
     transparent 68%,
     var(--btp-accent, #9147ff) 68%,
+    var(--btp-accent, #9147ff) 80%,
+    transparent 80%
+  );
+}
+
+.btp-chat-pos-right-column.btp-chat-dragging .btp-chat-resize-handle,
+.btp-chat-pos-right-column .btp-chat-resize-handle:hover,
+.btp-chat-pos-left-column.btp-chat-dragging .btp-chat-resize-handle,
+.btp-chat-pos-left-column .btp-chat-resize-handle:hover {
+  opacity: 1;
+  background: linear-gradient(
+    90deg,
+    transparent 20%,
+    var(--btp-accent, #9147ff) 20%,
+    var(--btp-accent, #9147ff) 38%,
+    transparent 38%,
+    transparent 62%,
+    var(--btp-accent, #9147ff) 62%,
     var(--btp-accent, #9147ff) 80%,
     transparent 80%
   );

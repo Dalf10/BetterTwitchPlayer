@@ -7,6 +7,10 @@ const MARQUEE_LANE_TOP_OFFSET_PX = 16;
 const MARQUEE_LANE_HEIGHT_PX = 34;
 const MARQUEE_FALLBACK_TIMEOUT_MS = 9000;
 const RECENT_BUFFER_LIMIT = 60;
+const MIN_CHAT_WIDTH = 220;
+const MAX_CHAT_WIDTH = 640;
+const MIN_CHAT_HEIGHT = 140;
+const MAX_CHAT_HEIGHT = 1000;
 
 function isAllowedImageUrl(raw: string): boolean {
   if (!raw) {
@@ -71,7 +75,11 @@ export class ChatOverlay {
     this.boundRootPointerDown = (e) => this.handleRootPointerDown(e);
     this.boundHandlePointerDown = (e) => this.handleResizePointerDown(e);
     this.boundRootClick = (e) => {
-      if (this.isFreeDraggable()) {
+      if (
+        this.isFreeDraggable() ||
+        e.target === this.resizeHandleEl ||
+        (e.target instanceof Element && this.resizeHandleEl.contains(e.target))
+      ) {
         e.stopPropagation();
       }
     };
@@ -134,17 +142,23 @@ export class ChatOverlay {
     this.syncResizeHandle();
   }
 
-  private isFreeDraggable(): boolean {
+  private isResizable(): boolean {
     return (
       !this.destroyed &&
-      this.settings.chatOverlayPosition === 'free' &&
       this.settings.chatOverlayStyle !== 'off' &&
       this.settings.chatOverlayStyle !== 'marquee'
     );
   }
 
+  private isFreeDraggable(): boolean {
+    return (
+      this.isResizable() &&
+      this.settings.chatOverlayPosition === 'free'
+    );
+  }
+
   private syncResizeHandle(): void {
-    if (this.isFreeDraggable()) {
+    if (this.isResizable()) {
       if (this.resizeHandleEl.parentElement !== this.root) {
         this.root.appendChild(this.resizeHandleEl);
       }
@@ -152,6 +166,83 @@ export class ChatOverlay {
     }
     if (this.resizeHandleEl.parentElement) {
       this.resizeHandleEl.remove();
+    }
+  }
+
+  private getResizeSpec(bounds: { width: number; height: number }): {
+    horizontalSign: 1 | -1;
+    verticalSign: 1 | -1 | 0;
+    maxWidth: number;
+    maxHeight: number;
+  } {
+    const pos = this.settings.chatOverlayPosition;
+    const clampW = (avail: number): number =>
+      Math.min(MAX_CHAT_WIDTH, Math.max(MIN_CHAT_WIDTH, Math.floor(avail)));
+    const clampH = (avail: number): number =>
+      Math.min(MAX_CHAT_HEIGHT, Math.max(MIN_CHAT_HEIGHT, Math.floor(avail)));
+
+    switch (pos) {
+      case 'bottom-right':
+        return {
+          horizontalSign: -1,
+          verticalSign: -1,
+          maxWidth: clampW(bounds.width - 32),
+          maxHeight: clampH(bounds.height - 88),
+        };
+      case 'bottom-left':
+        return {
+          horizontalSign: 1,
+          verticalSign: -1,
+          maxWidth: clampW(bounds.width - 32),
+          maxHeight: clampH(bounds.height - 88),
+        };
+      case 'top-right':
+        return {
+          horizontalSign: -1,
+          verticalSign: 1,
+          maxWidth: clampW(bounds.width - 32),
+          maxHeight: clampH(bounds.height - 88),
+        };
+      case 'top-left':
+        return {
+          horizontalSign: 1,
+          verticalSign: 1,
+          maxWidth: clampW(bounds.width - 32),
+          maxHeight: clampH(bounds.height - 88),
+        };
+      case 'right-column':
+        return {
+          horizontalSign: -1,
+          verticalSign: 0,
+          maxWidth: clampW(bounds.width - 24),
+          maxHeight: 0,
+        };
+      case 'left-column':
+        return {
+          horizontalSign: 1,
+          verticalSign: 0,
+          maxWidth: clampW(bounds.width - 24),
+          maxHeight: 0,
+        };
+      case 'free':
+      default: {
+        const clampedW = Math.min(this.settings.chatOverlayWidth, Math.max(0, bounds.width - 24));
+        const clampedH = Math.min(this.settings.chatOverlayHeight, Math.max(0, bounds.height - 24));
+        const leftPx = Math.min(
+          (this.settings.chatOverlayX / 100) * bounds.width,
+          Math.max(12, bounds.width - clampedW - 12)
+        );
+        const topPx = Math.min(
+          (this.settings.chatOverlayY / 100) * bounds.height,
+          Math.max(12, bounds.height - clampedH - 12)
+        );
+        return {
+          horizontalSign: 1,
+          verticalSign: 1,
+          maxWidth: clampW(bounds.width - leftPx - 12),
+          maxHeight: clampH(bounds.height - topPx - 12),
+        };
+      }
     }
   }
 
@@ -188,7 +279,7 @@ export class ChatOverlay {
   }
 
   private handleResizePointerDown(e: PointerEvent): void {
-    if (!this.isFreeDraggable()) {
+    if (!this.isResizable()) {
       return;
     }
     if (typeof e.button === 'number' && e.button !== 0) {
@@ -201,14 +292,23 @@ export class ChatOverlay {
 
   private beginInteraction(mode: 'drag' | 'resize', e: PointerEvent): void {
     this.finishInteraction();
+    let startWidth = this.settings.chatOverlayWidth;
+    let startHeight = this.settings.chatOverlayHeight;
+    if (mode === 'resize') {
+      const spec = this.getResizeSpec(this.getContainerBounds());
+      startWidth = Math.min(startWidth, spec.maxWidth);
+      if (spec.verticalSign !== 0) {
+        startHeight = Math.min(startHeight, spec.maxHeight);
+      }
+    }
     this.interaction = {
       mode,
       startClientX: e.clientX,
       startClientY: e.clientY,
       startXPercent: this.settings.chatOverlayX,
       startYPercent: this.settings.chatOverlayY,
-      startWidth: this.settings.chatOverlayWidth,
-      startHeight: this.settings.chatOverlayHeight,
+      startWidth,
+      startHeight,
       hasMoved: false,
     };
     this.root.classList.add('btp-chat-dragging');
@@ -261,16 +361,26 @@ export class ChatOverlay {
       return;
     }
 
+    const spec = this.getResizeSpec(this.getContainerBounds());
     const nextWidth = Math.round(
-      Math.min(640, Math.max(220, this.interaction.startWidth + dx))
-    );
-    const nextHeight = Math.round(
-      Math.min(1000, Math.max(140, this.interaction.startHeight + dy))
+      Math.min(
+        spec.maxWidth,
+        Math.max(MIN_CHAT_WIDTH, this.interaction.startWidth + spec.horizontalSign * dx)
+      )
     );
     this.settings.chatOverlayWidth = nextWidth;
-    this.settings.chatOverlayHeight = nextHeight;
     this.root.style.setProperty('--btp-chat-width', `${nextWidth}px`);
-    this.root.style.setProperty('--btp-chat-height', `${nextHeight}px`);
+
+    if (spec.verticalSign !== 0) {
+      const nextHeight = Math.round(
+        Math.min(
+          spec.maxHeight,
+          Math.max(MIN_CHAT_HEIGHT, this.interaction.startHeight + spec.verticalSign * dy)
+        )
+      );
+      this.settings.chatOverlayHeight = nextHeight;
+      this.root.style.setProperty('--btp-chat-height', `${nextHeight}px`);
+    }
   }
 
   private finishInteraction(): void {
@@ -289,6 +399,13 @@ export class ChatOverlay {
       this.onLayoutChange?.({
         chatOverlayX: this.settings.chatOverlayX,
         chatOverlayY: this.settings.chatOverlayY,
+      });
+    } else if (
+      this.settings.chatOverlayPosition === 'right-column' ||
+      this.settings.chatOverlayPosition === 'left-column'
+    ) {
+      this.onLayoutChange?.({
+        chatOverlayWidth: this.settings.chatOverlayWidth,
       });
     } else {
       this.onLayoutChange?.({

@@ -12,6 +12,7 @@ import {
 import { sanitizeSettings } from '../src/shared/settings';
 import type { ChatMessage, PlayerSettings } from '../src/shared/types';
 import { ChatOverlay } from '../src/ui/chat-overlay';
+import { PlayerUI, type PlayerUICallbacks } from '../src/ui/player-ui';
 import { PlayerReplacer } from '../src/content/player-replacer';
 import { PLAYER_STYLES } from '../src/ui/styles';
 
@@ -272,15 +273,15 @@ describe('ChatOverlay', () => {
     expect(root.classList.contains('btp-chat-hidden')).toBe(false);
 
     overlay.pushMessage(makeMessage('1', 'visible'));
-    expect(root.children).toHaveLength(1);
+    expect(root.querySelectorAll('.btp-chat-msg')).toHaveLength(1);
 
     overlay.updateSettings(makeSettings({ chatOverlayStyle: 'off' }));
     expect(root.classList.contains('btp-chat-style-off')).toBe(true);
     expect(root.classList.contains('btp-chat-hidden')).toBe(true);
-    expect(root.children).toHaveLength(0);
+    expect(root.querySelectorAll('.btp-chat-msg')).toHaveLength(0);
 
     overlay.pushMessage(makeMessage('2', 'ignored'));
-    expect(root.children).toHaveLength(0);
+    expect(root.querySelectorAll('.btp-chat-msg')).toHaveLength(0);
 
     overlay.destroy();
   });
@@ -305,19 +306,20 @@ describe('ChatOverlay', () => {
     overlay.pushMessage(makeMessage('3', 'three'));
 
     // Capped at 2
-    expect(root.children).toHaveLength(2);
-    expect(root.children[0].textContent).toContain('two');
-    expect(root.children[1].textContent).toContain('three');
+    let msgs = root.querySelectorAll('.btp-chat-msg');
+    expect(msgs).toHaveLength(2);
+    expect(msgs[0].textContent).toContain('two');
+    expect(msgs[1].textContent).toContain('three');
 
     vi.advanceTimersByTime(4999);
-    expect(root.children[0].classList.contains('btp-chat-msg-fading')).toBe(false);
+    expect(msgs[0].classList.contains('btp-chat-msg-fading')).toBe(false);
 
     vi.advanceTimersByTime(1);
-    expect(root.children[0].classList.contains('btp-chat-msg-fading')).toBe(true);
-    expect(root.children).toHaveLength(2);
+    expect(msgs[0].classList.contains('btp-chat-msg-fading')).toBe(true);
+    expect(root.querySelectorAll('.btp-chat-msg')).toHaveLength(2);
 
     vi.advanceTimersByTime(450);
-    expect(root.children).toHaveLength(0);
+    expect(root.querySelectorAll('.btp-chat-msg')).toHaveLength(0);
 
     overlay.destroy();
   });
@@ -357,8 +359,9 @@ describe('ChatOverlay', () => {
     overlay.pushMessage(makeMessage('3', 'msg 3'));
     overlay.pushMessage(makeMessage('4', 'msg 4'));
 
-    expect(root.children).toHaveLength(3);
-    expect(root.children[0].textContent).toContain('msg 2');
+    const msgs = root.querySelectorAll('.btp-chat-msg');
+    expect(msgs).toHaveLength(3);
+    expect(msgs[0].textContent).toContain('msg 2');
 
     overlay.updateSettings(
       makeSettings({
@@ -369,7 +372,7 @@ describe('ChatOverlay', () => {
     );
     expect(root.classList.contains('btp-chat-style-transparent')).toBe(true);
     expect(root.classList.contains('btp-chat-pos-right-column')).toBe(true);
-    expect(root.children).toHaveLength(2);
+    expect(root.querySelectorAll('.btp-chat-msg')).toHaveLength(2);
 
     overlay.destroy();
   });
@@ -434,13 +437,13 @@ describe('ChatOverlay', () => {
 
     // Hidden -> ignores message
     overlay.pushMessage(makeMessage('1', 'should be ignored'));
-    expect(root.children).toHaveLength(0);
+    expect(root.querySelectorAll('.btp-chat-msg')).toHaveLength(0);
 
     overlay.setFullscreen(true);
     expect(root.classList.contains('btp-chat-hidden')).toBe(false);
 
     overlay.pushMessage(makeMessage('2', 'fullscreen message'));
-    expect(root.children).toHaveLength(1);
+    expect(root.querySelectorAll('.btp-chat-msg')).toHaveLength(1);
 
     overlay.setFullscreen(false);
     expect(root.classList.contains('btp-chat-hidden')).toBe(true);
@@ -480,10 +483,10 @@ describe('ChatOverlay', () => {
     const root = host.querySelector('.btp-chat-overlay') as HTMLDivElement;
 
     overlay.pushMessage(parsed!);
-    expect(root.children).toHaveLength(0);
+    expect(root.querySelectorAll('.btp-chat-msg')).toHaveLength(0);
 
     overlay.updateSettings(makeSettings({ chatOverlayStyle: 'transparent' }));
-    expect(root.children).toHaveLength(1);
+    expect(root.querySelectorAll('.btp-chat-msg')).toHaveLength(1);
     expect(root.textContent).toContain('SevenTvUser');
 
     overlay.destroy();
@@ -607,7 +610,16 @@ describe('ChatOverlay', () => {
       chatOverlayHeight: 330,
     });
 
-    // Switching back to a fixed position removes the resize handle
+    // Switching to an anchored position keeps the resize handle when style is active,
+    // and removes it when chat is off or marquee
+    overlay.updateSettings(
+      makeSettings({ chatOverlayStyle: 'glass', chatOverlayPosition: 'bottom-right' })
+    );
+    expect(root.querySelector('.btp-chat-resize-handle')).toBe(handle);
+    overlay.updateSettings(
+      makeSettings({ chatOverlayStyle: 'marquee', chatOverlayPosition: 'bottom-right' })
+    );
+    expect(root.querySelector('.btp-chat-resize-handle')).toBeNull();
     overlay.updateSettings(makeSettings({ chatOverlayPosition: 'bottom-right' }));
     expect(root.querySelector('.btp-chat-resize-handle')).toBeNull();
 
@@ -655,9 +667,10 @@ describe('ChatOverlay', () => {
       vi.advanceTimersByTime(2000);
 
       // At t = 6s: m1 is 6s old, m2 is 2s old
-      expect(root.children).toHaveLength(2);
-      const firstEl = root.children[0] as HTMLDivElement;
-      const secondEl = root.children[1] as HTMLDivElement;
+      const initialMsgs = root.querySelectorAll('.btp-chat-msg');
+      expect(initialMsgs).toHaveLength(2);
+      const firstEl = initialMsgs[0] as HTMLDivElement;
+      const secondEl = initialMsgs[1] as HTMLDivElement;
       expect(firstEl.classList.contains('btp-chat-msg-fading')).toBe(false);
       expect(secondEl.classList.contains('btp-chat-msg-fading')).toBe(false);
 
@@ -675,8 +688,9 @@ describe('ChatOverlay', () => {
 
       // After 450ms fade-out transition, m1 is removed while m2 remains visible
       vi.advanceTimersByTime(450);
-      expect(root.children).toHaveLength(1);
-      expect(root.children[0]).toBe(secondEl);
+      const remainingMsgs = root.querySelectorAll('.btp-chat-msg');
+      expect(remainingMsgs).toHaveLength(1);
+      expect(remainingMsgs[0]).toBe(secondEl);
       expect(secondEl.classList.contains('btp-chat-msg-fading')).toBe(false);
 
       // After remaining 1550ms (2000ms total since update), m2 reaches 4s and starts fading
@@ -684,7 +698,7 @@ describe('ChatOverlay', () => {
       expect(secondEl.classList.contains('btp-chat-msg-fading')).toBe(true);
 
       vi.advanceTimersByTime(450);
-      expect(root.children).toHaveLength(0);
+      expect(root.querySelectorAll('.btp-chat-msg')).toHaveLength(0);
 
       overlay.destroy();
     } finally {
@@ -749,7 +763,9 @@ describe('ChatOverlay', () => {
     // Relative chat position CSS rules must reset opposite edges and support fullscreen root
     expect(PLAYER_STYLES).toContain('.btp-root.btp-fullscreen');
     expect(PLAYER_STYLES).toMatch(/\.btp-chat-pos-bottom-left\s*\{[^}]*top:\s*auto;/);
-    expect(PLAYER_STYLES).toMatch(/\.btp-chat-pos-bottom-left\s*\{[^}]*height:\s*auto;/);
+    expect(PLAYER_STYLES).toMatch(
+      /\.btp-chat-pos-bottom-left\s*\{[^}]*height:\s*min\(var\(--btp-chat-height,\s*320px\),\s*calc\(100% - 88px\)\);/
+    );
     expect(PLAYER_STYLES).toMatch(/\.btp-chat-pos-bottom-right\s*\{[^}]*top:\s*auto;/);
     expect(PLAYER_STYLES).toMatch(/\.btp-chat-pos-top-left\s*\{[^}]*bottom:\s*auto;/);
     expect(PLAYER_STYLES).toMatch(/\.btp-chat-pos-top-right\s*\{[^}]*bottom:\s*auto;/);
@@ -789,5 +805,253 @@ describe('ChatOverlay', () => {
 
     container.remove();
     rightCol.remove();
+  });
+});
+
+function makePlayerCallbacks(
+  overrides: Partial<PlayerUICallbacks> = {}
+): PlayerUICallbacks {
+  return {
+    onTogglePlay: vi.fn(),
+    onSeekEpoch: vi.fn(),
+    onSeekRelative: vi.fn(),
+    onGoLive: vi.fn(),
+    onVolumeChange: vi.fn(),
+    onMuteToggle: vi.fn(),
+    onSpeedChange: vi.fn(),
+    onQualityChange: vi.fn(),
+    onBufferProfileChange: vi.fn(),
+    onStatsToggle: vi.fn(),
+    onSettingsPatch: vi.fn(),
+    onTheaterToggle: vi.fn(),
+    onRestoreNative: vi.fn(),
+    onRetry: vi.fn(),
+    ...overrides,
+  };
+}
+
+describe('PlayerUI chat overlay hotkey (C)', () => {
+  it('toggles chat overlay off and restores the previous style on C', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const onSettingsPatch = vi.fn();
+    const ui = new PlayerUI(
+      host,
+      makePlayerCallbacks({ onSettingsPatch }),
+      makeSettings({ chatOverlayStyle: 'fade' })
+    );
+
+    const overlayEl = host.shadowRoot?.querySelector('.btp-chat-overlay') as HTMLDivElement;
+    expect(overlayEl.classList.contains('btp-chat-hidden')).toBe(false);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true }));
+    expect(onSettingsPatch).toHaveBeenLastCalledWith({ chatOverlayStyle: 'off' });
+    expect(overlayEl.classList.contains('btp-chat-hidden')).toBe(true);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'C', bubbles: true, cancelable: true }));
+    expect(onSettingsPatch).toHaveBeenLastCalledWith({ chatOverlayStyle: 'fade' });
+    expect(overlayEl.classList.contains('btp-chat-hidden')).toBe(false);
+
+    ui.destroy();
+    host.remove();
+  });
+
+  it('enables glass style by default when starting from off and ignores editable targets or modifiers', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const onSettingsPatch = vi.fn();
+    const ui = new PlayerUI(
+      host,
+      makePlayerCallbacks({ onSettingsPatch }),
+      makeSettings({ chatOverlayStyle: 'off' })
+    );
+
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    input.focus();
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true }));
+    expect(onSettingsPatch).not.toHaveBeenCalled();
+    input.blur();
+    input.remove();
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true })
+    );
+    expect(onSettingsPatch).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true }));
+    expect(onSettingsPatch).toHaveBeenLastCalledWith({ chatOverlayStyle: 'glass' });
+
+    ui.destroy();
+    host.remove();
+  });
+});
+
+describe('ChatOverlay mouse resize in all positions and viewport bounds', () => {
+  function mockContainerRect(container: HTMLElement, width: number, height: number): void {
+    Object.defineProperty(container, 'getBoundingClientRect', {
+      configurable: true,
+      value: () =>
+        ({
+          width,
+          height,
+          top: 0,
+          left: 0,
+          right: width,
+          bottom: height,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }) as DOMRect,
+    });
+  }
+
+  function dragHandle(handle: Element, dx: number, dy: number): void {
+    handle.dispatchEvent(
+      new MouseEvent('pointerdown', {
+        clientX: 300,
+        clientY: 300,
+        button: 0,
+        bubbles: true,
+      })
+    );
+    window.dispatchEvent(
+      new MouseEvent('pointermove', {
+        clientX: 300 + dx,
+        clientY: 300 + dy,
+        bubbles: true,
+      })
+    );
+    window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+  }
+
+  it('resizes anchored corner positions with correct directional signs and clamps to current view bounds', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    // Simulate a compact normal-mode player viewport (520x360)
+    mockContainerRect(container, 520, 360);
+
+    const layoutUpdates: Array<Partial<PlayerSettings>> = [];
+    const overlay = new ChatOverlay(
+      container,
+      makeSettings({
+        chatOverlayStyle: 'glass',
+        chatOverlayPosition: 'bottom-right',
+        chatOverlayWidth: 300,
+        chatOverlayHeight: 200,
+      }),
+      (partial) => layoutUpdates.push(partial)
+    );
+
+    const root = container.firstElementChild as HTMLDivElement;
+    const handle = root.querySelector('.btp-chat-resize-handle') as HTMLDivElement;
+    expect(handle).not.toBeNull();
+
+    // bottom-right: dragging top-left handle left (-60) and up (-50) grows to 360x250
+    dragHandle(handle, -60, -50);
+    expect(layoutUpdates.at(-1)).toEqual({
+      chatOverlayWidth: 360,
+      chatOverlayHeight: 250,
+    });
+
+    // Attempting to resize way beyond normal viewport (520x360) clamps to (520-32=488, 360-88=272)
+    dragHandle(handle, -400, -400);
+    expect(layoutUpdates.at(-1)).toEqual({
+      chatOverlayWidth: 488,
+      chatOverlayHeight: 272,
+    });
+
+    // Expanding to fullscreen (1920x1080) allows resizing up to settings max (640x1000, height clamped to 1080-88=992)
+    mockContainerRect(container, 1920, 1080);
+    overlay.updateSettings(
+      makeSettings({
+        chatOverlayStyle: 'glass',
+        chatOverlayPosition: 'bottom-left',
+        chatOverlayWidth: 340,
+        chatOverlayHeight: 320,
+      })
+    );
+    // bottom-left: dragging top-right handle right (+500) and up (-800) clamps to 640x992
+    dragHandle(handle, 500, -800);
+    expect(layoutUpdates.at(-1)).toEqual({
+      chatOverlayWidth: 640,
+      chatOverlayHeight: 992,
+    });
+
+    // top-right: dragging bottom-left handle left (-40) and down (+50) grows width and height
+    overlay.updateSettings(
+      makeSettings({
+        chatOverlayStyle: 'glass',
+        chatOverlayPosition: 'top-right',
+        chatOverlayWidth: 300,
+        chatOverlayHeight: 250,
+      })
+    );
+    dragHandle(handle, -40, 50);
+    expect(layoutUpdates.at(-1)).toEqual({
+      chatOverlayWidth: 340,
+      chatOverlayHeight: 300,
+    });
+
+    overlay.destroy();
+    container.remove();
+  });
+
+  it('resizes only width in column positions and clamps free position resize to remaining viewport bounds', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    mockContainerRect(container, 600, 400);
+
+    const layoutUpdates: Array<Partial<PlayerSettings>> = [];
+    const overlay = new ChatOverlay(
+      container,
+      makeSettings({
+        chatOverlayStyle: 'glass',
+        chatOverlayPosition: 'right-column',
+        chatOverlayWidth: 300,
+        chatOverlayHeight: 250,
+      }),
+      (partial) => layoutUpdates.push(partial)
+    );
+
+    const root = container.firstElementChild as HTMLDivElement;
+    const handle = root.querySelector('.btp-chat-resize-handle') as HTMLDivElement;
+    expect(handle).not.toBeNull();
+
+    // right-column: drag left (-500) clamps to bounds.width - 24 = 576 and only emits chatOverlayWidth
+    dragHandle(handle, -500, 100);
+    expect(layoutUpdates.at(-1)).toEqual({ chatOverlayWidth: 576 });
+
+    // left-column: drag right (+50) grows from 300 to 350 and only emits chatOverlayWidth
+    overlay.updateSettings(
+      makeSettings({
+        chatOverlayStyle: 'glass',
+        chatOverlayPosition: 'left-column',
+        chatOverlayWidth: 300,
+        chatOverlayHeight: 250,
+      })
+    );
+    dragHandle(handle, 50, -80);
+    expect(layoutUpdates.at(-1)).toEqual({ chatOverlayWidth: 350 });
+
+    // free position at (50%, 50%) on 600x400 -> leftPx=300, topPx=200 => max 288x188
+    overlay.updateSettings(
+      makeSettings({
+        chatOverlayStyle: 'glass',
+        chatOverlayPosition: 'free',
+        chatOverlayX: 50,
+        chatOverlayY: 50,
+        chatOverlayWidth: 240,
+        chatOverlayHeight: 160,
+      })
+    );
+    dragHandle(handle, 500, 500);
+    expect(layoutUpdates.at(-1)).toEqual({
+      chatOverlayWidth: 288,
+      chatOverlayHeight: 188,
+    });
+
+    overlay.destroy();
+    container.remove();
   });
 });
