@@ -511,6 +511,11 @@ describe('HlsDvrEngine standalone VOD & adSwap stats', () => {
             variantText: '#EXTM3U\n#EXTINF:2.0,\nhttps://backup.example.com/popout/seg-1.ts',
           },
         });
+      } else if (req.type === 'FETCH_TEXT') {
+        cb({
+          ok: true,
+          data: '#EXTM3U\n#EXTINF:2.0,\nhttps://backup.example.com/popout/seg-2.ts',
+        });
       }
     });
     vi.stubGlobal('chrome', {
@@ -634,6 +639,108 @@ describe('HlsDvrEngine standalone VOD & adSwap stats', () => {
       );
     });
     expect(engine.getStats().dvrSegmentsCount).toBe(1);
+
+    mockBaseLoadImpl = null;
+    vi.unstubAllGlobals();
+    engine.destroy();
+  });
+
+  it('emits adSwap state transitions without duplicates when ads start, persist, and end', async () => {
+    mockHlsInstances.length = 0;
+    const sendMessageMock = vi.fn((req, cb) => {
+      if (req.type === 'FETCH_BACKUP_LIVE_PLAYLIST') {
+        cb({
+          ok: true,
+          data: {
+            playerType: 'popout',
+            masterUrl: 'https://usher.ttvnw.net/api/channel/hls/streamer.m3u8?player_type=popout',
+            variantUrl: 'https://backup.example.com/popout/1080p.m3u8',
+            variantText: '#EXTM3U\n#EXTINF:2.0,\nhttps://backup.example.com/popout/seg-1.ts',
+          },
+        });
+      } else if (req.type === 'FETCH_TEXT') {
+        cb({
+          ok: true,
+          data: '#EXTM3U\n#EXTINF:2.0,\nhttps://backup.example.com/popout/seg-2.ts',
+        });
+      }
+    });
+    vi.stubGlobal('chrome', {
+      runtime: {
+        sendMessage: sendMessageMock,
+        lastError: undefined,
+      },
+    });
+
+    const video = createMockVideo();
+    const engine = new HlsDvrEngine(video, { ...DEFAULT_SETTINGS, adSwapEnabled: true });
+    const adSwapEvents: boolean[] = [];
+    engine.on('adSwap', (active) => {
+      adSwapEvents.push(Boolean(active));
+    });
+
+    engine.load({
+      channel: 'streamer',
+      isLive: true,
+      title: 'Live',
+      broadcastId: 'b1',
+      streamStartedAtMs: Date.now() - 60_000,
+      liveMasterPlaylistUrl: 'https://usher.ttvnw.net/api/channel/hls/streamer.m3u8',
+      liveMasterPlaylistText: '#EXTM3U',
+      vodAvailable: false,
+      vodId: null,
+      vodStartedAtMs: null,
+      vodMasterPlaylistUrl: null,
+      vodMasterPlaylistText: null,
+    });
+
+    type MockLoaderCtor = {
+      new (cfg: unknown): {
+        load: (
+          ctx: Record<string, unknown>,
+          cfg: unknown,
+          cb: {
+            onSuccess: (
+              res: { url: string; data: unknown },
+              stats: unknown,
+              ctx: Record<string, unknown>,
+              details: unknown
+            ) => void;
+          }
+        ) => void;
+      };
+    };
+    const PlaylistLoaderClass = mockHlsInstances[0].config.pLoader as MockLoaderCtor;
+    const playlistLoader = new PlaylistLoaderClass(mockHlsInstances[0].config);
+
+    const adPlaylist = '#EXTM3U\n#EXT-X-DATERANGE:ID="ad",CLASS="twitch-stitched-ad"\n#EXTINF:2.0,\nhttps://cdn.example.com/stitched-ad/seg1.ts';
+    const cleanPlaylist = '#EXTM3U\n#EXTINF:2.0,\nhttps://primary.example.com/seg-2.ts';
+
+    mockBaseLoadImpl = (ctx, _cfg, cb) => {
+      cb.onSuccess({ url: String(ctx.url), data: adPlaylist }, {}, ctx, null);
+    };
+
+    const loadLevel = () =>
+      new Promise<void>((resolve) => {
+        playlistLoader.load(
+          { type: 'level', url: 'https://primary.example.com/1080p.m3u8' },
+          {},
+          { onSuccess: () => resolve() }
+        );
+      });
+
+    // Trigger ad-swap twice -> should emit `true` only once
+    await loadLevel();
+    await loadLevel();
+    expect(adSwapEvents).toEqual([true]);
+
+    // Return clean playlist twice -> should emit `false` only once
+    mockBaseLoadImpl = (ctx, _cfg, cb) => {
+      cb.onSuccess({ url: String(ctx.url), data: cleanPlaylist }, {}, ctx, null);
+    };
+    await loadLevel();
+    await loadLevel();
+    expect(adSwapEvents).toEqual([true, false]);
 
     mockBaseLoadImpl = null;
     vi.unstubAllGlobals();

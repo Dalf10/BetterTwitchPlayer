@@ -521,6 +521,58 @@ export const PLAYER_STYLES = `
   color: #fff;
 }
 
+/* Top-right Ad-Swap active mini toast */
+.btp-adswap-toast {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: rgba(14, 14, 16, 0.84);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--btp-accent-glow);
+  border-radius: 999px;
+  padding: 6px 11px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #efeff1;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transform: translateY(-6px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.btp-adswap-toast.btp-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.btp-adswap-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--btp-accent);
+  box-shadow: 0 0 8px var(--btp-accent-glow);
+  flex: 0 0 auto;
+  animation: btp-adswap-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes btp-adswap-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
 /* Bottom control bar */
 .btp-controls-bar {
   position: absolute;

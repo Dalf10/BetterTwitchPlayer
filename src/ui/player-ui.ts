@@ -187,6 +187,7 @@ export class PlayerUI {
   private readonly fullscreenIcon: SVGSVGElement;
 
   private readonly statsPanelEl: HTMLDivElement;
+  private readonly adSwapToastEl: HTMLDivElement;
   private readonly statsValueEls: {
     mode: HTMLSpanElement;
     buffer: HTMLSpanElement;
@@ -341,6 +342,17 @@ export class PlayerUI {
       resolutionFps: createStatRow('Risoluzione'),
     };
     this.statsPanelEl.append(statsHeader, statsGrid);
+
+    // Top-right Ad-Swap active mini toast
+    this.adSwapToastEl = document.createElement('div');
+    this.adSwapToastEl.className = 'btp-adswap-toast';
+    this.adSwapToastEl.setAttribute('role', 'status');
+    this.adSwapToastEl.setAttribute('aria-live', 'polite');
+    const adSwapDotEl = document.createElement('span');
+    adSwapDotEl.className = 'btp-adswap-dot';
+    const adSwapTextEl = document.createElement('span');
+    adSwapTextEl.textContent = 'Ad-Swap attivo · Sostituzione pubblicità';
+    this.adSwapToastEl.append(adSwapDotEl, adSwapTextEl);
 
     // Bottom controls bar
     this.controlsBarEl = document.createElement('div');
@@ -593,6 +605,7 @@ export class PlayerUI {
       this.centerHudEl,
       this.spinnerEl,
       this.statsPanelEl,
+      this.adSwapToastEl,
       this.controlsBarEl,
       this.errorOverlayEl
     );
@@ -1273,6 +1286,16 @@ export class PlayerUI {
       return;
     }
     this.chatOverlay.clear();
+  }
+
+  /**
+   * Shows or hides the top-right Ad-Swap active mini toast.
+   */
+  public setAdSwapActive(active: boolean): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.adSwapToastEl.classList.toggle('btp-visible', active);
   }
 
   /**

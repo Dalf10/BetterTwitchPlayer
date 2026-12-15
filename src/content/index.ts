@@ -608,6 +608,9 @@ class BetterTwitchController {
       engine.on('timeline', () => {
         syncTimelineAndChat();
       }),
+      engine.on('adSwap', (active) => {
+        ui.setAdSwapActive(Boolean(active));
+      }),
     ];
 
     this.uiRefreshTimer = window.setInterval(() => {
@@ -690,38 +693,64 @@ class BetterTwitchController {
       if (window.getComputedStyle(container).position === 'static') {
         container.style.position = 'relative';
       }
-      btn.style.position = 'absolute';
-      btn.style.top = '12px';
-      btn.style.right = '12px';
-      btn.style.zIndex = '9999';
+      btn.style.setProperty('position', 'absolute', 'important');
+      btn.style.setProperty('top', '12px', 'important');
+      btn.style.setProperty('right', '12px', 'important');
+      btn.style.setProperty('bottom', 'auto', 'important');
+      btn.style.setProperty('left', 'auto', 'important');
+      btn.style.setProperty('z-index', '99999', 'important');
     } else {
-      btn.style.position = 'fixed';
-      btn.style.bottom = '20px';
-      btn.style.right = '20px';
-      btn.style.zIndex = '99999';
+      btn.style.setProperty('position', 'fixed', 'important');
+      btn.style.setProperty('top', 'auto', 'important');
+      btn.style.setProperty('bottom', '20px', 'important');
+      btn.style.setProperty('right', '20px', 'important');
+      btn.style.setProperty('left', 'auto', 'important');
+      btn.style.setProperty('z-index', '99999', 'important');
     }
 
-    btn.style.background = 'rgba(18, 18, 22, 0.85)';
-    btn.style.color = '#efeff1';
-    btn.style.border = '1px solid rgba(145, 71, 255, 0.75)';
-    btn.style.borderRadius = '999px';
-    btn.style.padding = '6px 12px';
-    btn.style.fontSize = '12px';
-    btn.style.fontWeight = '600';
-    btn.style.fontFamily =
-      'Inter, Roobert, "Helvetica Neue", Helvetica, Arial, sans-serif';
-    btn.style.cursor = 'pointer';
-    btn.style.backdropFilter = 'blur(6px)';
-    btn.style.opacity = '0.75';
-    btn.style.transition = 'opacity 150ms ease, background 150ms ease';
+    btn.style.setProperty('display', 'inline-flex', 'important');
+    btn.style.setProperty('align-items', 'center', 'important');
+    btn.style.setProperty('justify-content', 'center', 'important');
+    btn.style.setProperty('align-self', 'flex-start', 'important');
+    btn.style.setProperty('flex', '0 0 auto', 'important');
+    btn.style.setProperty('width', 'auto', 'important');
+    btn.style.setProperty('height', 'auto', 'important');
+    btn.style.setProperty('min-width', '0', 'important');
+    btn.style.setProperty('min-height', '0', 'important');
+    btn.style.setProperty('max-width', 'none', 'important');
+    btn.style.setProperty('max-height', '36px', 'important');
+    btn.style.setProperty('margin', '0', 'important');
+    btn.style.setProperty('padding', '6px 12px', 'important');
+    btn.style.setProperty('line-height', '1.2', 'important');
+    btn.style.setProperty('white-space', 'nowrap', 'important');
+    btn.style.setProperty('box-sizing', 'border-box', 'important');
+    btn.style.setProperty('background', 'rgba(18, 18, 22, 0.85)', 'important');
+    btn.style.setProperty('color', '#efeff1', 'important');
+    btn.style.setProperty('border', '1px solid rgba(145, 71, 255, 0.75)', 'important');
+    btn.style.setProperty('border-radius', '999px', 'important');
+    btn.style.setProperty('font-size', '12px', 'important');
+    btn.style.setProperty('font-weight', '600', 'important');
+    btn.style.setProperty(
+      'font-family',
+      'Inter, Roobert, "Helvetica Neue", Helvetica, Arial, sans-serif',
+      'important'
+    );
+    btn.style.setProperty('cursor', 'pointer', 'important');
+    btn.style.setProperty('backdrop-filter', 'blur(6px)', 'important');
+    btn.style.setProperty('opacity', '0.75', 'important');
+    btn.style.setProperty(
+      'transition',
+      'opacity 150ms ease, background 150ms ease',
+      'important'
+    );
 
     btn.addEventListener('mouseenter', () => {
-      btn.style.opacity = '1';
-      btn.style.background = '#9147ff';
+      btn.style.setProperty('opacity', '1', 'important');
+      btn.style.setProperty('background', '#9147ff', 'important');
     });
     btn.addEventListener('mouseleave', () => {
-      btn.style.opacity = '0.75';
-      btn.style.background = 'rgba(18, 18, 22, 0.85)';
+      btn.style.setProperty('opacity', '0.75', 'important');
+      btn.style.setProperty('background', 'rgba(18, 18, 22, 0.85)', 'important');
     });
     btn.addEventListener('click', (e) => {
       e.stopPropagation();

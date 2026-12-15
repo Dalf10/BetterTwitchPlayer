@@ -47,6 +47,7 @@ export type EngineEvent =
   | 'levels'
   | 'levelSwitched'
   | 'modeChanged'
+  | 'adSwap'
   | 'loading'
   | 'error'
   | 'timeline';
@@ -605,7 +606,7 @@ export class HlsDvrEngine {
     this.ringBuffer.clear();
     this.isStandaloneVod = false;
     this.vodDurationSeconds = 0;
-    this.adSwapActive = false;
+    this.setAdSwapActive(false);
     this.backupVariantUrl = null;
     this.backupFetchPromise = null;
     this.streamInfo = streamInfo;
@@ -648,7 +649,7 @@ export class HlsDvrEngine {
     this.isStandaloneVod = true;
     this.vodDurationSeconds = Math.max(0, vodInfo.lengthSeconds);
     this.streamInfo = null;
-    this.adSwapActive = false;
+    this.setAdSwapActive(false);
     this.backupVariantUrl = null;
     this.backupFetchPromise = null;
     this.activeMediaPlaylistUrl = null;
@@ -992,7 +993,7 @@ export class HlsDvrEngine {
     }
 
     if (prev.adSwapEnabled && !settings.adSwapEnabled) {
-      this.adSwapActive = false;
+      this.setAdSwapActive(false);
       this.backupVariantUrl = null;
     }
   }
@@ -1464,7 +1465,7 @@ export class HlsDvrEngine {
             if (engine.mode === 'live' && isMediaPlaylist) {
               const playlistText = response.data as string;
               if (engine.settings.adSwapEnabled && hasStitchedAd(playlistText)) {
-                engine.adSwapActive = true;
+                engine.setAdSwapActive(true);
                 void engine.resolveBackupPlaylist().then((clean) => {
                   if (this.localAborted || this.localDestroyed || engine.destroyed) {
                     return;
@@ -1488,7 +1489,7 @@ export class HlsDvrEngine {
                 return;
               }
 
-              engine.adSwapActive = false;
+              engine.setAdSwapActive(false);
               engine.backupVariantUrl = null;
 
               if (
@@ -2351,7 +2352,17 @@ export class HlsDvrEngine {
     return 0;
   }
 
+  private setAdSwapActive(active: boolean): void {
+    if (this.adSwapActive !== active) {
+      this.adSwapActive = active;
+      this.emit('adSwap', active);
+    }
+  }
+
   private setMode(nextMode: PlaybackMode): void {
+    if (nextMode !== 'live') {
+      this.setAdSwapActive(false);
+    }
     if (this.mode !== nextMode) {
       this.mode = nextMode;
       this.emit('modeChanged', nextMode);
