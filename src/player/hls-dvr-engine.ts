@@ -39,6 +39,7 @@ import { hasStitchedAd } from './ad-swap';
 import { DvrRingBuffer, type SegmentEntry } from './dvr-ring-buffer';
 import {
   buildVirtualPlaylist,
+  normalizeTwitchTargetDuration,
   parseMediaPlaylistSegments,
 } from './virtual-playlist';
 
@@ -912,9 +913,6 @@ export class HlsDvrEngine {
   }
 
   private isActiveLevelHighResOrFmp4(): boolean {
-    if (this.isFmp4LiveStream) {
-      return true;
-    }
     if (!this.hls) {
       return false;
     }
@@ -1505,7 +1503,10 @@ export class HlsDvrEngine {
                     engine.setAdSwapActive(false);
                   }
                   const finalResponse: LoaderResponse = clean
-                    ? { url: clean.url, data: clean.text }
+                    ? {
+                        url: clean.url,
+                        data: normalizeTwitchTargetDuration(clean.text),
+                      }
                     : response;
                   engine.handleNetworkLoadSuccess(ctx, finalResponse);
                   callbacks.onSuccess(finalResponse, stats, ctx, networkDetails);
@@ -1516,6 +1517,15 @@ export class HlsDvrEngine {
               engine.setAdSwapActive(false);
               engine.adSwapRecoveryCount = 0;
               engine.backupVariantUrl = null;
+
+              const normalizedText = normalizeTwitchTargetDuration(playlistText);
+              const normalizedResponse =
+                normalizedText !== playlistText
+                  ? { ...response, data: normalizedText }
+                  : response;
+              engine.handleNetworkLoadSuccess(ctx, normalizedResponse);
+              callbacks.onSuccess(normalizedResponse, stats, ctx, networkDetails);
+              return;
             }
 
             engine.handleNetworkLoadSuccess(ctx, response);

@@ -247,3 +247,54 @@ export function promoteTwitchPrefetch(m3u8Text: string): string {
 
   return output.join('\n');
 }
+
+/**
+ * Tightens Twitch's inflated `#EXT-X-TARGETDURATION:6` header down to the true
+ * ceiling of the playlist's `#EXTINF` segment durations (at least 2s).
+ *
+ * Twitch hardcodes `TARGETDURATION:6` even when every live segment is `2.000s`,
+ * which causes `hls.js` to hard-clamp `liveSyncPosition` to `edge - 6s` and
+ * stretch live playlist polling intervals to 3-6s. Tightening to
+ * `Math.max(2, Math.ceil(maxExtinf))` stays strictly RFC 8216 compliant while
+ * unlocking true ~2.5s ultra-low latency and responsive 2s playlist reloads.
+ */
+export function normalizeTwitchTargetDuration(m3u8Text: string): string {
+  const targetMatch = m3u8Text.match(/^#EXT-X-TARGETDURATION:(\d+)\s*$/m);
+  if (!targetMatch) {
+    return m3u8Text;
+  }
+
+  const declaredTarget = Number.parseInt(targetMatch[1], 10);
+  if (!Number.isFinite(declaredTarget) || declaredTarget <= 2) {
+    return m3u8Text;
+  }
+
+  let maxExtinf = 0;
+  let extinfCount = 0;
+  const extinfRegex = /^#EXTINF:([\d.]+)/gm;
+  let match: RegExpExecArray | null;
+  while ((match = extinfRegex.exec(m3u8Text)) !== null) {
+    const dur = Number.parseFloat(match[1]);
+    if (!Number.isFinite(dur) || dur <= 0) {
+      return m3u8Text;
+    }
+    if (dur > maxExtinf) {
+      maxExtinf = dur;
+    }
+    extinfCount += 1;
+  }
+
+  if (extinfCount === 0 || maxExtinf <= 0) {
+    return m3u8Text;
+  }
+
+  const tightTarget = Math.max(2, Math.ceil(maxExtinf));
+  if (declaredTarget <= tightTarget) {
+    return m3u8Text;
+  }
+
+  return m3u8Text.replace(
+    /^#EXT-X-TARGETDURATION:\d+/m,
+    `#EXT-X-TARGETDURATION:${tightTarget}`
+  );
+}

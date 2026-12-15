@@ -23,6 +23,7 @@ import {
 } from '../src/player/hls-dvr-engine';
 import {
   buildVirtualPlaylist,
+  normalizeTwitchTargetDuration,
   parseMediaPlaylistSegments,
   promoteTwitchPrefetch,
 } from '../src/player/virtual-playlist';
@@ -655,5 +656,47 @@ describe('resolveSeekTarget', () => {
     expect(tick6.shouldSnap).toBe(true);
     expect(tick6.nextHighBufferTicks).toBe(0);
     expect(tick6.targetTime).toBeCloseTo(16.0, 3);
+  });
+
+  it('tightens inflated Twitch EXT-X-TARGETDURATION:6 to actual EXTINF ceiling without breaking longer segments', () => {
+    const twitchLive2s = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:6',
+      '#EXT-X-TARGETDURATION:6',
+      '#EXT-X-MEDIA-SEQUENCE:390',
+      '#EXTINF:2.000,',
+      'https://cdn.example.com/seg-390.mp4',
+      '#EXTINF:2.000,',
+      'https://cdn.example.com/seg-391.mp4',
+    ].join('\n');
+
+    expect(normalizeTwitchTargetDuration(twitchLive2s)).toContain(
+      '#EXT-X-TARGETDURATION:2'
+    );
+    expect(normalizeTwitchTargetDuration(twitchLive2s)).not.toContain(
+      '#EXT-X-TARGETDURATION:6'
+    );
+
+    const mixedDurations = [
+      '#EXTM3U',
+      '#EXT-X-TARGETDURATION:6',
+      '#EXTINF:2.000,',
+      'https://cdn.example.com/seg-1.mp4',
+      '#EXTINF:2.400,',
+      'https://cdn.example.com/seg-2.mp4',
+    ].join('\n');
+
+    expect(normalizeTwitchTargetDuration(mixedDurations)).toContain(
+      '#EXT-X-TARGETDURATION:3'
+    );
+
+    const alreadyTight = [
+      '#EXTM3U',
+      '#EXT-X-TARGETDURATION:2',
+      '#EXTINF:2.000,',
+      'https://cdn.example.com/seg-1.mp4',
+    ].join('\n');
+
+    expect(normalizeTwitchTargetDuration(alreadyTight)).toBe(alreadyTight);
   });
 });
