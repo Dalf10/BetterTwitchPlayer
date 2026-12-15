@@ -634,6 +634,7 @@ export class PlayerUI {
     this.videoEl.addEventListener('volumechange', this.handleVideoVolumeChange);
 
     document.addEventListener('fullscreenchange', this.handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', this.handleFullscreenChange);
     document.addEventListener('click', this.handleDocumentClick);
     window.addEventListener('keydown', this.handleKeyDown, true);
   }
@@ -702,10 +703,15 @@ export class PlayerUI {
   };
 
   private readonly handleFullscreenChange = (): void => {
-    const fsEl = document.fullscreenElement;
+    const fsEl =
+      document.fullscreenElement ??
+      (document as Document & { webkitFullscreenElement?: Element | null })
+        .webkitFullscreenElement ??
+      null;
     const isFs = Boolean(
       fsEl && (fsEl === this.hostElement || fsEl.contains(this.hostElement))
     );
+    this.rootEl.classList.toggle('btp-fullscreen', isFs);
     setSvgPath(
       this.fullscreenIcon,
       isFs ? ICON_PATHS.fullscreenExit : ICON_PATHS.fullscreenEnter
@@ -1461,6 +1467,7 @@ export class PlayerUI {
     this.videoEl.removeEventListener('volumechange', this.handleVideoVolumeChange);
 
     document.removeEventListener('fullscreenchange', this.handleFullscreenChange);
+    document.removeEventListener('webkitfullscreenchange', this.handleFullscreenChange);
     document.removeEventListener('click', this.handleDocumentClick);
     window.removeEventListener('keydown', this.handleKeyDown, true);
 

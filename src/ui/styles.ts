@@ -9,6 +9,8 @@ export const PLAYER_STYLES = `
 }
 
 :host(:fullscreen) {
+  position: fixed !important;
+  inset: 0 !important;
   width: 100vw !important;
   height: 100vh !important;
   max-width: none !important;
@@ -39,6 +41,11 @@ export const PLAYER_STYLES = `
   font-family: Inter, Roobert, "Helvetica Neue", Helvetica, Arial, sans-serif;
   font-size: 13px;
   line-height: 1.4;
+}
+
+.btp-root.btp-fullscreen {
+  width: 100vw;
+  height: 100vh;
 }
 
 .btp-root.btp-idle {
@@ -95,49 +102,65 @@ export const PLAYER_STYLES = `
 
 /* Chat positions */
 .btp-chat-pos-bottom-right {
+  top: auto;
+  left: auto;
   right: 16px;
   bottom: 72px;
   width: var(--btp-chat-width, 340px);
+  height: auto;
   max-height: min(var(--btp-chat-height, 320px), calc(100% - 88px));
   justify-content: flex-end;
 }
 
 .btp-chat-pos-bottom-left {
+  top: auto;
+  right: auto;
   left: 16px;
   bottom: 72px;
   width: var(--btp-chat-width, 340px);
+  height: auto;
   max-height: min(var(--btp-chat-height, 320px), calc(100% - 88px));
   justify-content: flex-end;
 }
 
 .btp-chat-pos-top-right {
+  bottom: auto;
+  left: auto;
   right: 16px;
   top: 16px;
   width: var(--btp-chat-width, 340px);
+  height: auto;
   max-height: min(var(--btp-chat-height, 320px), calc(100% - 88px));
 }
 
 .btp-chat-pos-top-left {
+  bottom: auto;
+  right: auto;
   left: 16px;
   top: 16px;
   width: var(--btp-chat-width, 340px);
+  height: auto;
   max-height: min(var(--btp-chat-height, 320px), calc(100% - 88px));
 }
 
 .btp-chat-pos-right-column {
+  left: auto;
   right: 12px;
   top: 12px;
   bottom: 72px;
   width: var(--btp-chat-width, 340px);
+  height: auto;
   max-height: none;
   justify-content: flex-end;
 }
 
 .btp-chat-pos-left-column {
+  right: auto;
   left: 12px;
   top: 12px;
   bottom: 72px;
   width: var(--btp-chat-width, 340px);
+  height: auto;
   max-height: none;
   justify-content: flex-end;
 }

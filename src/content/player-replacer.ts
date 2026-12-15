@@ -109,6 +109,11 @@ export class PlayerReplacer {
   };
   private readonly onFullscreenChange = (): void => {
     this.syncHostBounds();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        this.syncHostBounds();
+      });
+    }
   };
 
   private readonly suppressedVideos = new Map<HTMLVideoElement, SuppressedVideoState>();
@@ -215,11 +220,13 @@ export class PlayerReplacer {
       if (afterNative !== beforeNative) {
         // Twitch handled it natively; ensure CSS fallback isn't conflicting.
         this.setCssTheaterFallback(false);
+        this.syncHostBounds();
         return;
       }
       // Twitch didn't respond natively: toggle CSS Theater Mode fallback.
       const nextFallback = !document.documentElement.classList.contains(THEATER_CLASS);
       this.setCssTheaterFallback(nextFallback);
+      this.syncHostBounds();
     }, 60);
   }
 
@@ -294,6 +301,7 @@ export class PlayerReplacer {
     }
     window.removeEventListener('resize', this.onWindowResize);
     document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+    document.removeEventListener('webkitfullscreenchange', this.onFullscreenChange);
 
     if (this.hostEl) {
       this.hostEl.remove();
@@ -417,10 +425,30 @@ export class PlayerReplacer {
     }
     window.addEventListener('resize', this.onWindowResize);
     document.addEventListener('fullscreenchange', this.onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', this.onFullscreenChange);
     this.syncHostBounds();
 
     this.onContainerReady(hostEl);
     return true;
+  }
+
+  private isHostFullscreen(): boolean {
+    if (!this.hostEl) {
+      return false;
+    }
+    const fsEl =
+      document.fullscreenElement ??
+      (document as Document & { webkitFullscreenElement?: Element | null })
+        .webkitFullscreenElement ??
+      null;
+    if (fsEl && (fsEl === this.hostEl || fsEl.contains(this.hostEl))) {
+      return true;
+    }
+    try {
+      return this.hostEl.matches(':fullscreen');
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -433,17 +461,29 @@ export class PlayerReplacer {
       return;
     }
 
-    const isFullscreen =
-      document.fullscreenElement === this.hostEl ||
-      (document.fullscreenElement !== null &&
-        document.fullscreenElement.contains(this.hostEl));
-    const isTheater = document.documentElement.classList.contains(THEATER_CLASS);
+    const isFullscreen = this.isHostFullscreen();
+    const isTheater =
+      document.documentElement.classList.contains(THEATER_CLASS) ||
+      this.isNativeTheaterActive();
 
-    if (isFullscreen || isTheater) {
-      this.hostEl.style.width = '100%';
-      this.hostEl.style.height = '100%';
+    if (isFullscreen) {
+      this.hostEl.style.width = '100vw';
+      this.hostEl.style.height = '100vh';
+      this.hostEl.style.maxWidth = 'none';
+      this.hostEl.style.maxHeight = 'none';
       return;
     }
+
+    if (isTheater) {
+      this.hostEl.style.width = '100%';
+      this.hostEl.style.height = '100%';
+      this.hostEl.style.maxWidth = '100%';
+      this.hostEl.style.maxHeight = '100%';
+      return;
+    }
+
+    this.hostEl.style.maxWidth = '100%';
+    this.hostEl.style.maxHeight = '100%';
 
     const candidates: number[] = [];
     if (this.containerEl.clientHeight > 0) {

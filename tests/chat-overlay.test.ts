@@ -12,6 +12,8 @@ import {
 import { sanitizeSettings } from '../src/shared/settings';
 import type { ChatMessage, PlayerSettings } from '../src/shared/types';
 import { ChatOverlay } from '../src/ui/chat-overlay';
+import { PlayerReplacer } from '../src/content/player-replacer';
+import { PLAYER_STYLES } from '../src/ui/styles';
 
 function makeSettings(overrides: Partial<PlayerSettings> = {}): PlayerSettings {
   return {
@@ -688,5 +690,71 @@ describe('ChatOverlay', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('keeps #btp-player-host full viewport in fullscreen and native theater mode, and resets relative chat edges in CSS', async () => {
+    const channelRoot = document.createElement('div');
+    channelRoot.className = 'channel-root__player';
+    Object.defineProperty(channelRoot, 'clientHeight', {
+      value: 540,
+      configurable: true,
+    });
+
+    const container = document.createElement('div');
+    container.className = 'persistent-player';
+    Object.defineProperty(container, 'clientHeight', {
+      value: 540,
+      configurable: true,
+    });
+
+    channelRoot.appendChild(container);
+    document.body.appendChild(channelRoot);
+
+    let hostEl: HTMLElement | null = null;
+    const replacer = new PlayerReplacer({
+      onContainerReady: (el) => {
+        hostEl = el;
+      },
+    });
+    await Promise.resolve();
+
+    expect(hostEl).not.toBeNull();
+    // Normal mode clamps height to container/channel-root (~540px)
+    expect(hostEl!.style.height).toBe('540px');
+
+    // Fullscreen mode must expand hostEl to 100vw x 100vh regardless of container height
+    Object.defineProperty(document, 'fullscreenElement', {
+      value: hostEl,
+      configurable: true,
+    });
+    document.dispatchEvent(new Event('fullscreenchange'));
+    expect(hostEl!.style.width).toBe('100vw');
+    expect(hostEl!.style.height).toBe('100vh');
+    expect(hostEl!.style.maxHeight).toBe('none');
+
+    // Exit fullscreen -> returns to clamped height
+    Object.defineProperty(document, 'fullscreenElement', {
+      value: null,
+      configurable: true,
+    });
+    document.dispatchEvent(new Event('fullscreenchange'));
+    expect(hostEl!.style.height).toBe('540px');
+
+    // Native Twitch theater mode (.persistent-player--theatre) must use 100% x 100%
+    container.classList.add('persistent-player--theatre');
+    window.dispatchEvent(new Event('resize'));
+    expect(hostEl!.style.width).toBe('100%');
+    expect(hostEl!.style.height).toBe('100%');
+
+    // Relative chat position CSS rules must reset opposite edges and support fullscreen root
+    expect(PLAYER_STYLES).toContain('.btp-root.btp-fullscreen');
+    expect(PLAYER_STYLES).toMatch(/\.btp-chat-pos-bottom-left\s*\{[^}]*top:\s*auto;/);
+    expect(PLAYER_STYLES).toMatch(/\.btp-chat-pos-bottom-left\s*\{[^}]*height:\s*auto;/);
+    expect(PLAYER_STYLES).toMatch(/\.btp-chat-pos-bottom-right\s*\{[^}]*top:\s*auto;/);
+    expect(PLAYER_STYLES).toMatch(/\.btp-chat-pos-top-left\s*\{[^}]*bottom:\s*auto;/);
+    expect(PLAYER_STYLES).toMatch(/\.btp-chat-pos-top-right\s*\{[^}]*bottom:\s*auto;/);
+
+    replacer.destroy();
+    channelRoot.remove();
   });
 });
