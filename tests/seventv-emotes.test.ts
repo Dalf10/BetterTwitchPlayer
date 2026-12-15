@@ -225,6 +225,148 @@ describe('7TV emotes, emote parser, and VOD comments', () => {
         },
       ]);
     });
+
+    it('falls back to api.7tv.app when 7tv.io returns 5xx or throws a network error', async () => {
+      fetchMock.mockImplementation(async (input) => {
+        const url = String(input);
+        if (url === 'https://7tv.io/v3/emote-sets/global') {
+          return makeTextResponse('Bad Gateway', 502);
+        }
+        if (url === 'https://api.7tv.app/v3/emote-sets/global') {
+          return makeJsonResponse({
+            emotes: [
+              {
+                id: 'g-fb',
+                name: 'Clap',
+                data: {
+                  host: {
+                    url: 'cdn.7tv.app/emote/g-fb',
+                    files: [{ name: '2x.webp' }],
+                  },
+                },
+              },
+            ],
+          });
+        }
+        if (url === 'https://7tv.io/v3/users/twitch/777') {
+          throw new Error('ECONNRESET');
+        }
+        if (url === 'https://api.7tv.app/v3/users/twitch/777') {
+          return makeJsonResponse({
+            emote_set: {
+              emotes: [
+                {
+                  id: 'c-fb',
+                  name: 'KEKW',
+                  data: {
+                    host: {
+                      url: '//cdn.7tv.app/emote/c-fb',
+                      files: [{ name: '2x.webp' }],
+                    },
+                  },
+                },
+              ],
+            },
+          });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      });
+
+      const emotes = await fetch7TvEmotes('777');
+      expect(emotes).toEqual([
+        {
+          id: 'g-fb',
+          code: 'Clap',
+          url: 'https://cdn.7tv.app/emote/g-fb/2x.webp',
+          zeroWidth: false,
+        },
+        {
+          id: 'c-fb',
+          code: 'KEKW',
+          url: 'https://cdn.7tv.app/emote/c-fb/2x.webp',
+          zeroWidth: false,
+        },
+      ]);
+    });
+
+    it('fetches /emote-sets/{id} when user response provides emote_set_id or connection emote_set_id without inline emotes', async () => {
+      fetchMock.mockImplementation(async (input) => {
+        const url = String(input);
+        if (url === 'https://7tv.io/v3/emote-sets/global') {
+          return makeJsonResponse({ emotes: [] });
+        }
+        if (url === 'https://7tv.io/v3/users/twitch/444') {
+          return makeJsonResponse({
+            emote_set_id: 'set-direct',
+            emote_set: null,
+          });
+        }
+        if (url === 'https://7tv.io/v3/emote-sets/set-direct') {
+          return makeJsonResponse({
+            emotes: [
+              {
+                id: 'e-direct',
+                name: 'OMEGALUL',
+                data: {
+                  host: {
+                    url: '//cdn.7tv.app/emote/e-direct',
+                    files: [{ name: '2x.webp' }],
+                  },
+                },
+              },
+            ],
+          });
+        }
+        if (url === 'https://7tv.io/v3/users/twitch/555') {
+          return makeJsonResponse({
+            user: {
+              connections: [
+                {
+                  id: '555',
+                  platform: 'TWITCH',
+                  emote_set_id: 'set-conn',
+                },
+              ],
+            },
+          });
+        }
+        if (url === 'https://7tv.io/v3/emote-sets/set-conn') {
+          return makeJsonResponse({
+            emotes: [
+              {
+                id: 'e-conn',
+                name: 'catJAM',
+                data: {
+                  host: {
+                    url: '//cdn.7tv.app/emote/e-conn',
+                    files: [{ name: '2x.webp' }],
+                  },
+                },
+              },
+            ],
+          });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      });
+
+      expect(await fetch7TvEmotes('444')).toEqual([
+        {
+          id: 'e-direct',
+          code: 'OMEGALUL',
+          url: 'https://cdn.7tv.app/emote/e-direct/2x.webp',
+          zeroWidth: false,
+        },
+      ]);
+
+      expect(await fetch7TvEmotes('555')).toEqual([
+        {
+          id: 'e-conn',
+          code: 'catJAM',
+          url: 'https://cdn.7tv.app/emote/e-conn/2x.webp',
+          zeroWidth: false,
+        },
+      ]);
+    });
   });
 
   describe('emote-parser', () => {
@@ -283,6 +425,28 @@ describe('7TV emotes, emote parser, and VOD comments', () => {
       const input: ChatFragment[] = [{ type: 'text', text: 'KEKW' }];
       const output = applyThirdPartyEmotes(input, buildEmoteMap([]));
       expect(output).toBe(input);
+    });
+
+    it('matches emotes with attached invisible chatter filler characters', () => {
+      const emoteMap = buildEmoteMap(sampleEmotes);
+      const input: ChatFragment[] = [
+        { type: 'text', text: 'KEKW\u{E0000} \u200bcatJAM\u034f test' },
+      ];
+      const output = applyThirdPartyEmotes(input, emoteMap);
+      expect(output).toEqual([
+        {
+          type: 'emote',
+          src: 'https://cdn.7tv.app/emote/e1/2x.webp',
+          alt: 'KEKW',
+        },
+        { type: 'text', text: ' ' },
+        {
+          type: 'emote',
+          src: 'https://cdn.7tv.app/emote/e2/2x.webp',
+          alt: 'catJAM',
+        },
+        { type: 'text', text: ' test' },
+      ]);
     });
   });
 

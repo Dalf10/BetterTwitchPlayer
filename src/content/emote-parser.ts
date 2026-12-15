@@ -1,5 +1,7 @@
 import type { ChatFragment, ThirdPartyEmote } from '../shared/types';
 
+const INVISIBLE_CHAR_REGEX = /[\u034f\u200b-\u200d\u2060\ufeff\u{e0000}-\u{e007f}]+/gu;
+
 /**
  * Builds a lookup map of third-party emotes keyed by exact emote code.
  */
@@ -51,7 +53,8 @@ export function applyThirdPartyEmotes(
       }
 
       if (!/^\s+$/.test(token)) {
-        const emote = emoteMap.get(token);
+        const lookupKey = token.replace(INVISIBLE_CHAR_REGEX, '');
+        const emote = lookupKey ? emoteMap.get(lookupKey) : undefined;
         if (emote) {
           flushPendingText();
           result.push({

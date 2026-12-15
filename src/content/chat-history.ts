@@ -128,6 +128,23 @@ export class ChatHistorySync {
   }
 
   /**
+   * Re-emits the active seed window for rewound/VOD timelines without resetting
+   * stored history (e.g. after channel 7TV emotes resolve asynchronously).
+   */
+  public reseed(state: TimelineState, maxSeed = 12): void {
+    if (this.destroyed || (state.isLiveEdge && !state.isStandaloneVod)) {
+      return;
+    }
+    this.callbacks.onClear();
+    this.emitSeedWindow(
+      state.currentEpochMs - SEED_WINDOW_MS,
+      state.currentEpochMs,
+      maxSeed
+    );
+    this.lastCursorEpochMs = state.currentEpochMs;
+  }
+
+  /**
    * Returns the number of retained messages (useful for diagnostics/tests).
    */
   public size(): number {

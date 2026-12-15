@@ -92,6 +92,10 @@ class BetterTwitchController {
   private ircChat: TwitchIrcChat | null = null;
   private chatHistory: ChatHistorySync | null = null;
   private emoteMap = new Map<string, ThirdPartyEmote>();
+  private emoteLoadSeq = 0;
+  private appliedEmoteSeq = 0;
+  private hasChannelEmotes = false;
+  private channelEmotesPromise: Promise<void> | null = null;
 
   private activeVodId: string | null = null;
   private activeVodStartEpochMs = 0;
@@ -195,6 +199,10 @@ class BetterTwitchController {
     this.chatHistory = null;
 
     this.emoteMap.clear();
+    this.emoteLoadSeq++;
+    this.appliedEmoteSeq = 0;
+    this.hasChannelEmotes = false;
+    this.channelEmotesPromise = null;
     this.seenChatIds.clear();
     this.recentChatSignatures.clear();
     this.activeVodId = null;
@@ -225,18 +233,66 @@ class BetterTwitchController {
   private load7TvEmotes(
     twitchUserId: string | null | undefined,
     gen: number
-  ): void {
-    void requestBackground<ThirdPartyEmote[]>({
+  ): Promise<void> {
+    const normalizedUserId = twitchUserId?.trim() || null;
+    const isChannelRequest = normalizedUserId !== null;
+    const seq = ++this.emoteLoadSeq;
+
+    const promise = requestBackground<ThirdPartyEmote[]>({
       type: 'FETCH_7TV_EMOTES',
-      twitchUserId: twitchUserId ?? null,
+      twitchUserId: normalizedUserId,
     })
       .then((emotes) => {
-        if (gen !== this.sessionGeneration || !Array.isArray(emotes)) {
+        if (
+          gen !== this.sessionGeneration ||
+          !Array.isArray(emotes) ||
+          emotes.length === 0
+        ) {
           return;
         }
-        this.emoteMap = buildEmoteMap(emotes);
+        if (!isChannelRequest && this.hasChannelEmotes) {
+          return;
+        }
+        if (
+          seq < this.appliedEmoteSeq &&
+          !(isChannelRequest && !this.hasChannelEmotes)
+        ) {
+          return;
+        }
+
+        const nextMap = new Map(this.emoteMap);
+        for (const [code, emote] of buildEmoteMap(emotes)) {
+          nextMap.set(code, emote);
+        }
+        this.emoteMap = nextMap;
+        this.appliedEmoteSeq = seq;
+
+        if (isChannelRequest) {
+          const wasChannelLoaded = this.hasChannelEmotes;
+          this.hasChannelEmotes = true;
+          if (!wasChannelLoaded && this.chatHistory && this.engine) {
+            const timelineState = this.engine.getTimelineState();
+            if (timelineState.isStandaloneVod || !timelineState.isLiveEdge) {
+              this.chatHistory.reseed(
+                timelineState,
+                this.settings.chatOverlayMaxMessages
+              );
+            }
+          }
+        }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (isChannelRequest && this.channelEmotesPromise === promise) {
+          this.channelEmotesPromise = null;
+        }
+      });
+
+    if (isChannelRequest) {
+      this.channelEmotesPromise = promise;
+    }
+
+    return promise;
   }
 
   private async startRouteSession(route: TwitchRoute): Promise<void> {
@@ -418,7 +474,15 @@ class BetterTwitchController {
           offsetSeconds,
           authToken: this.activeAuthToken,
         })
-          .then((comments) => {
+          .then(async (comments) => {
+            if (this.channelEmotesPromise) {
+              await Promise.race([
+                this.channelEmotesPromise,
+                new Promise<void>((resolve) => {
+                  window.setTimeout(resolve, 1500);
+                }),
+              ]);
+            }
             if (
               gen !== this.sessionGeneration ||
               this.activeVodId !== requestedVodId ||

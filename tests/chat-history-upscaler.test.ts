@@ -298,4 +298,45 @@ describe('ChatHistorySync', () => {
     sync.recordLiveMessage(makeMsg('after-destroy', 210_000));
     expect(sync.size()).toBe(0);
   });
+
+  it('reseeds current VOD/rewound window without resetting history and ignores live edge', () => {
+    const emitted: ChatMessage[] = [];
+    const onEmit = vi.fn((m: ChatMessage) => emitted.push(m));
+    const onClear = vi.fn();
+    const sync = new ChatHistorySync({ onEmit, onClear });
+
+    sync.mergeHistoricalMessages([
+      makeMsg('v1', 40_000),
+      makeMsg('v2', 55_000),
+      makeMsg('v3', 75_000),
+    ]);
+
+    sync.reseed(
+      makeTimeline({
+        mode: 'vod-dvr',
+        isLiveEdge: false,
+        isStandaloneVod: true,
+        currentEpochMs: 60_000,
+        liveEdgeEpochMs: 120_000,
+      })
+    );
+
+    expect(onClear).toHaveBeenCalledTimes(1);
+    expect(emitted.map((m) => m.id)).toEqual(['v1', 'v2']);
+    expect(sync.size()).toBe(3);
+
+    // Live edge (non-VOD) should be a no-op
+    onClear.mockClear();
+    emitted.length = 0;
+    sync.reseed(
+      makeTimeline({
+        mode: 'live',
+        isLiveEdge: true,
+        isStandaloneVod: false,
+        currentEpochMs: 60_000,
+      })
+    );
+    expect(onClear).not.toHaveBeenCalled();
+    expect(emitted).toEqual([]);
+  });
 });
