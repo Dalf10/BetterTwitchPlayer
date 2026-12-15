@@ -103,7 +103,7 @@ vi.mock('hls.js', () => {
     }
   }
 
-  return { default: MockHls };
+  return { default: MockHls, FetchLoader: MockBaseLoader };
 });
 
 import { HlsDvrEngine } from '../src/player/hls-dvr-engine';
@@ -538,16 +538,26 @@ describe('HlsDvrEngine standalone VOD & adSwap stats', () => {
       vodMasterPlaylistText: null,
     });
 
-    const LoaderClass = mockHlsInstances[0].config.loader as {
+    type MockLoaderCtor = {
       new (cfg: unknown): {
         load: (
           ctx: Record<string, unknown>,
           cfg: unknown,
-          cb: { onSuccess: (res: { url: string; data: unknown }, stats: unknown, ctx: Record<string, unknown>, details: unknown) => void }
+          cb: {
+            onSuccess: (
+              res: { url: string; data: unknown },
+              stats: unknown,
+              ctx: Record<string, unknown>,
+              details: unknown
+            ) => void;
+          }
         ) => void;
       };
     };
-    const loader = new LoaderClass(mockHlsInstances[0].config);
+    const PlaylistLoaderClass = mockHlsInstances[0].config.pLoader as MockLoaderCtor;
+    const FragmentLoaderClass = mockHlsInstances[0].config.fLoader as MockLoaderCtor;
+    const playlistLoader = new PlaylistLoaderClass(mockHlsInstances[0].config);
+    const fragmentLoader = new FragmentLoaderClass(mockHlsInstances[0].config);
 
     // 1. Primary playlist returns stitched ad -> should swap to backup
     const adPlaylist = '#EXTM3U\n#EXT-X-DATERANGE:ID="ad",CLASS="twitch-stitched-ad"\n#EXTINF:2.0,\nhttps://cdn.example.com/stitched-ad/seg1.ts';
@@ -560,7 +570,7 @@ describe('HlsDvrEngine standalone VOD & adSwap stats', () => {
     };
 
     const swappedResult = await new Promise<{ url: string; data: unknown }>((resolve) => {
-      loader.load(
+      playlistLoader.load(
         { type: 'level', url: 'https://primary.example.com/1080p.m3u8' },
         {},
         { onSuccess: (res) => resolve(res) }
@@ -576,7 +586,7 @@ describe('HlsDvrEngine standalone VOD & adSwap stats', () => {
 
     // 2. Fragment loaded while adSwapActive is true must NOT be cached into DVR ring buffer
     await new Promise<void>((resolve) => {
-      loader.load(
+      fragmentLoader.load(
         {
           type: 'media-fragment',
           url: 'https://backup.example.com/popout/seg-1.ts',
@@ -599,7 +609,7 @@ describe('HlsDvrEngine standalone VOD & adSwap stats', () => {
     };
 
     const restoredResult = await new Promise<{ url: string; data: unknown }>((resolve) => {
-      loader.load(
+      playlistLoader.load(
         { type: 'level', url: 'https://primary.example.com/1080p.m3u8' },
         {},
         { onSuccess: (res) => resolve(res) }
@@ -613,7 +623,7 @@ describe('HlsDvrEngine standalone VOD & adSwap stats', () => {
     });
 
     await new Promise<void>((resolve) => {
-      loader.load(
+      fragmentLoader.load(
         {
           type: 'media-fragment',
           url: 'https://primary.example.com/seg-2.ts',

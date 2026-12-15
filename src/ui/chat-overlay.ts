@@ -45,6 +45,7 @@ export class ChatOverlay {
 
   private readonly activeTimers = new Set<ReturnType<typeof setTimeout>>();
   private readonly elementCleanups = new Map<Element, () => void>();
+  private readonly elementCreatedAtMs = new Map<Element, number>();
   private readonly laneLastUsed = new Array<number>(MARQUEE_LANE_COUNT).fill(0);
   private readonly recentMessages: ChatMessage[] = [];
   private marqueeSeq = 0;
@@ -353,12 +354,17 @@ export class ChatOverlay {
     }
   }
 
-  private cleanupElement(el: Element): void {
+  private cancelElementTimers(el: Element): void {
     const cleanup = this.elementCleanups.get(el);
     if (cleanup) {
       this.elementCleanups.delete(el);
       cleanup();
     }
+  }
+
+  private cleanupElement(el: Element): void {
+    this.cancelElementTimers(el);
+    this.elementCreatedAtMs.delete(el);
   }
 
   private scheduleTimer(fn: () => void, delayMs: number): ReturnType<typeof setTimeout> {
@@ -377,9 +383,15 @@ export class ChatOverlay {
     }
   }
 
-  private handleFadeMessage(msgEl: HTMLDivElement): void {
-    this.root.appendChild(msgEl);
-    this.trimOldestMessages(this.settings.chatOverlayMaxMessages);
+  private scheduleFadeForElement(msgEl: HTMLDivElement): void {
+    if (this.destroyed || msgEl.parentElement !== this.root) {
+      return;
+    }
+    if (msgEl.classList.contains('btp-chat-msg-fading')) {
+      return;
+    }
+
+    this.cancelElementTimers(msgEl);
 
     let fadeTimer: ReturnType<typeof setTimeout> | null = null;
     let removeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -393,8 +405,7 @@ export class ChatOverlay {
 
     this.elementCleanups.set(msgEl, cleanup);
 
-    const fadeDelayMs = Math.max(0, this.settings.chatOverlayFadeSeconds * 1000);
-    fadeTimer = this.scheduleTimer(() => {
+    const beginFadeOut = () => {
       fadeTimer = null;
       if (this.destroyed || msgEl.parentElement !== this.root) {
         return;
@@ -403,9 +414,32 @@ export class ChatOverlay {
       removeTimer = this.scheduleTimer(() => {
         removeTimer = null;
         this.elementCleanups.delete(msgEl);
+        this.elementCreatedAtMs.delete(msgEl);
         msgEl.remove();
       }, FADE_OUT_TRANSITION_MS);
-    }, fadeDelayMs);
+    };
+
+    const createdAt = this.elementCreatedAtMs.get(msgEl) ?? Date.now();
+    const elapsedMs = Math.max(0, Date.now() - createdAt);
+    const remainingMs = Math.max(
+      0,
+      this.settings.chatOverlayFadeSeconds * 1000 - elapsedMs
+    );
+
+    if (remainingMs <= 0) {
+      beginFadeOut();
+    } else {
+      fadeTimer = this.scheduleTimer(beginFadeOut, remainingMs);
+    }
+  }
+
+  private handleFadeMessage(msgEl: HTMLDivElement): void {
+    if (!this.elementCreatedAtMs.has(msgEl)) {
+      this.elementCreatedAtMs.set(msgEl, Date.now());
+    }
+    this.root.appendChild(msgEl);
+    this.trimOldestMessages(this.settings.chatOverlayMaxMessages);
+    this.scheduleFadeForElement(msgEl);
   }
 
   private pickMarqueeLane(): number {
@@ -456,12 +490,15 @@ export class ChatOverlay {
   }
 
   private renderMessageToActiveStyle(msg: ChatMessage): void {
-    const msgEl = this.buildMessageElement(msg);
     const style = this.settings.chatOverlayStyle;
+    if (style === 'off') {
+      return;
+    }
+
+    const msgEl = this.buildMessageElement(msg);
+    this.elementCreatedAtMs.set(msgEl, Date.now());
 
     switch (style) {
-      case 'off':
-        return;
       case 'fade':
         this.handleFadeMessage(msgEl);
         return;
@@ -482,7 +519,7 @@ export class ChatOverlay {
       this.destroyed ||
       this.isHidden() ||
       this.settings.chatOverlayStyle === 'marquee' ||
-      this.root.children.length > 0 ||
+      this.getMessageChildren().length > 0 ||
       this.recentMessages.length === 0
     ) {
       return;
@@ -523,6 +560,7 @@ export class ChatOverlay {
     }
 
     const prevStyle = this.settings.chatOverlayStyle;
+    const prevFadeSeconds = this.settings.chatOverlayFadeSeconds;
     this.settings = { ...settings };
 
     if (
@@ -536,6 +574,9 @@ export class ChatOverlay {
         cleanup();
       }
       this.elementCleanups.clear();
+      for (const child of this.getMessageChildren()) {
+        child.classList.remove('btp-chat-msg-fading');
+      }
     }
 
     if (this.settings.chatOverlayStyle !== 'off') {
@@ -544,6 +585,16 @@ export class ChatOverlay {
           ? this.settings.chatOverlayMaxMessages * 2
           : this.settings.chatOverlayMaxMessages;
       this.trimOldestMessages(cap);
+
+      if (
+        this.settings.chatOverlayStyle === 'fade' &&
+        (prevStyle !== 'fade' ||
+          prevFadeSeconds !== this.settings.chatOverlayFadeSeconds)
+      ) {
+        for (const child of this.getMessageChildren()) {
+          this.scheduleFadeForElement(child as HTMLDivElement);
+        }
+      }
     }
 
     this.applyAppearance();
@@ -571,6 +622,7 @@ export class ChatOverlay {
       cleanup();
     }
     this.elementCleanups.clear();
+    this.elementCreatedAtMs.clear();
 
     for (const timer of this.activeTimers) {
       clearTimeout(timer);

@@ -12,6 +12,8 @@ import {
 import { DvrRingBuffer, type SegmentEntry } from '../src/player/dvr-ring-buffer';
 import {
   buildHlsSessionConfig,
+  canStreamProgressively,
+  computeUltraLowSnapTarget,
   getCodecFamily,
   HlsDvrEngine,
   pickFallbackQualityLevel,
@@ -508,7 +510,7 @@ describe('resolveSeekTarget', () => {
     engine.destroy();
   });
 
-  it('skips promoteTwitchPrefetch mutation on fMP4 playlists with EXT-X-MAP', () => {
+  it('promotes EXT-X-TWITCH-PREFETCH on fMP4 EXT-X-MAP playlists for progressive streaming while skipping EXT-X-PART', () => {
     const fmp4Playlist = [
       '#EXTM3U',
       '#EXT-X-VERSION:7',
@@ -517,9 +519,21 @@ describe('resolveSeekTarget', () => {
       '#EXTINF:2.000,',
       'https://cdn.example.com/seg-100.m4s',
       '#EXT-X-TWITCH-PREFETCH:https://cdn.example.com/seg-101.m4s',
+      '#EXT-X-TWITCH-PREFETCH:https://cdn.example.com/seg-102.m4s',
     ].join('\n');
 
-    expect(promoteTwitchPrefetch(fmp4Playlist)).toBe(fmp4Playlist);
+    const promotedFmp4 = promoteTwitchPrefetch(fmp4Playlist);
+    expect(promotedFmp4).toContain('#EXTINF:2.000,\nhttps://cdn.example.com/seg-101.m4s');
+    expect(promotedFmp4).not.toContain('seg-102.m4s');
+
+    const llHlsPartPlaylist = [
+      '#EXTM3U',
+      '#EXT-X-TARGETDURATION:2',
+      '#EXT-X-PART:DURATION=0.334,URI="https://cdn.example.com/part-1.m4s"',
+      '#EXT-X-TWITCH-PREFETCH:https://cdn.example.com/seg-101.m4s',
+    ].join('\n');
+
+    expect(promoteTwitchPrefetch(llHlsPartPlaylist)).toBe(llHlsPartPlaylist);
   });
 
   it('detects codec families and picks the best non-failed H.264 fallback level', () => {
@@ -541,7 +555,7 @@ describe('resolveSeekTarget', () => {
     expect(pickFallbackQualityLevel(levels, new Set([0, 1, 2, 3]))).toBe(-1);
   });
 
-  it('relaxes ultra-low sync cushion for fMP4 / 2K HEVC-AV1 streams without changing standard H.264', () => {
+  it('keeps ultra-low latency active with locked 1.0x cadence on fMP4 / 2K HEVC-AV1 streams', () => {
     const ultraLow = BUFFER_PROFILES['ultra-low'];
 
     expect(resolveUltraLowLiveParams(ultraLow, false, false)).toEqual({
@@ -555,13 +569,13 @@ describe('resolveSeekTarget', () => {
     });
 
     expect(resolveUltraLowLiveParams(ultraLow, true, false)).toEqual({
-      lowLatencyMode: false,
-      liveSyncDuration: 3.5,
-      liveMaxLatencyDuration: 8.0,
+      lowLatencyMode: true,
+      liveSyncDuration: 1.1,
+      liveMaxLatencyDuration: 3.2,
       maxLiveSyncPlaybackRate: 1,
-      maxBufferLength: 12,
-      maxMaxBufferLength: 24,
-      highBufferWatchdogPeriod: 3,
+      maxBufferLength: 6,
+      maxMaxBufferLength: 12,
+      highBufferWatchdogPeriod: 2,
     });
 
     expect(resolveUltraLowLiveParams(ultraLow, true, true).maxLiveSyncPlaybackRate).toBe(1);
@@ -576,5 +590,68 @@ describe('resolveSeekTarget', () => {
       maxMaxBufferLength: balanced.maxMaxBufferLength,
       highBufferWatchdogPeriod: balanced.highBufferWatchdogPeriod,
     });
+  });
+
+  it('preserves hls.config.progressive in ultra-low live mode and computes non-oscillating live-edge snaps', () => {
+    const cfg = buildHlsSessionConfig(
+      'live',
+      { ...DEFAULT_SETTINGS, bufferProfile: 'ultra-low' },
+      -1
+    );
+    const hls = new Hls(cfg);
+    expect(hls.config.progressive).toBe(canStreamProgressively());
+    hls.destroy();
+
+    // Steady-state 1.0s buffer must never snap
+    expect(
+      computeUltraLowSnapTarget({
+        mode: 'live',
+        isStandaloneVod: false,
+        bufferProfile: 'ultra-low',
+        paused: false,
+        readyState: 4,
+        userPlaybackRate: 1,
+        currentTime: 10,
+        forwardBufferSeconds: 1.1,
+        consecutiveHighBufferTicks: 2,
+        msSinceLastSnap: 20_000,
+      })
+    ).toEqual({
+      shouldSnap: false,
+      nextHighBufferTicks: 0,
+      targetTime: 10,
+    });
+
+    // Startup clamp with 2.4s buffered ahead snaps on 3rd consecutive tick to 0.95s cushion
+    const tick1 = computeUltraLowSnapTarget({
+      mode: 'live',
+      isStandaloneVod: false,
+      bufferProfile: 'ultra-low',
+      paused: false,
+      readyState: 4,
+      userPlaybackRate: 1,
+      currentTime: 12,
+      forwardBufferSeconds: 2.4,
+      consecutiveHighBufferTicks: 0,
+      msSinceLastSnap: Infinity,
+    });
+    expect(tick1.shouldSnap).toBe(false);
+    expect(tick1.nextHighBufferTicks).toBe(1);
+
+    const tick3 = computeUltraLowSnapTarget({
+      mode: 'live',
+      isStandaloneVod: false,
+      bufferProfile: 'ultra-low',
+      paused: false,
+      readyState: 4,
+      userPlaybackRate: 1,
+      currentTime: 12,
+      forwardBufferSeconds: 2.45,
+      consecutiveHighBufferTicks: 2,
+      msSinceLastSnap: 9000,
+    });
+    expect(tick3.shouldSnap).toBe(true);
+    expect(tick3.nextHighBufferTicks).toBe(0);
+    expect(tick3.targetTime).toBeCloseTo(13.5, 3);
   });
 });

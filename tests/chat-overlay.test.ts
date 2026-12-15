@@ -630,4 +630,63 @@ describe('ChatOverlay', () => {
     expect(sanitizeSettings({ chatOverlayMaxMessages: 100 }).chatOverlayMaxMessages).toBe(60);
     expect(sanitizeSettings({ chatOverlayMaxMessages: 1 }).chatOverlayMaxMessages).toBe(3);
   });
+
+  it('immediately fades out expired messages and reschedules remaining ones when fade duration is lowered', () => {
+    vi.useFakeTimers();
+    try {
+      const container = document.createElement('div');
+      const overlay = new ChatOverlay(
+        container,
+        makeSettings({
+          chatOverlayStyle: 'fade',
+          chatOverlayFadeSeconds: 20,
+        })
+      );
+      const root = container.firstElementChild as HTMLDivElement;
+
+      // Push m1 at t = 0s
+      overlay.pushMessage(makeMessage('m1', 'First message'));
+      vi.advanceTimersByTime(4000);
+
+      // Push m2 at t = 4s
+      overlay.pushMessage(makeMessage('m2', 'Second message'));
+      vi.advanceTimersByTime(2000);
+
+      // At t = 6s: m1 is 6s old, m2 is 2s old
+      expect(root.children).toHaveLength(2);
+      const firstEl = root.children[0] as HTMLDivElement;
+      const secondEl = root.children[1] as HTMLDivElement;
+      expect(firstEl.classList.contains('btp-chat-msg-fading')).toBe(false);
+      expect(secondEl.classList.contains('btp-chat-msg-fading')).toBe(false);
+
+      // Lower fade duration from 20s to 4s: m1 (6s old) must start fading immediately;
+      // m2 (2s old) has 2s remaining before fading
+      overlay.updateSettings(
+        makeSettings({
+          chatOverlayStyle: 'fade',
+          chatOverlayFadeSeconds: 4,
+        })
+      );
+
+      expect(firstEl.classList.contains('btp-chat-msg-fading')).toBe(true);
+      expect(secondEl.classList.contains('btp-chat-msg-fading')).toBe(false);
+
+      // After 450ms fade-out transition, m1 is removed while m2 remains visible
+      vi.advanceTimersByTime(450);
+      expect(root.children).toHaveLength(1);
+      expect(root.children[0]).toBe(secondEl);
+      expect(secondEl.classList.contains('btp-chat-msg-fading')).toBe(false);
+
+      // After remaining 1550ms (2000ms total since update), m2 reaches 4s and starts fading
+      vi.advanceTimersByTime(1550);
+      expect(secondEl.classList.contains('btp-chat-msg-fading')).toBe(true);
+
+      vi.advanceTimersByTime(450);
+      expect(root.children).toHaveLength(0);
+
+      overlay.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
