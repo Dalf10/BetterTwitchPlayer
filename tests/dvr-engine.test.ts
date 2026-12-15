@@ -560,21 +560,21 @@ describe('resolveSeekTarget', () => {
 
     expect(resolveUltraLowLiveParams(ultraLow, false, false)).toEqual({
       lowLatencyMode: true,
-      liveSyncDuration: 1.5,
-      liveMaxLatencyDuration: 4.0,
-      maxLiveSyncPlaybackRate: 1.05,
-      maxBufferLength: 6,
-      maxMaxBufferLength: 12,
+      liveSyncDuration: 2.5,
+      liveMaxLatencyDuration: 5.5,
+      maxLiveSyncPlaybackRate: 1.03,
+      maxBufferLength: 8,
+      maxMaxBufferLength: 16,
       highBufferWatchdogPeriod: 2,
     });
 
     expect(resolveUltraLowLiveParams(ultraLow, true, false)).toEqual({
       lowLatencyMode: true,
-      liveSyncDuration: 1.8,
-      liveMaxLatencyDuration: 4.5,
+      liveSyncDuration: 2.8,
+      liveMaxLatencyDuration: 6.0,
       maxLiveSyncPlaybackRate: 1,
-      maxBufferLength: 8,
-      maxMaxBufferLength: 16,
+      maxBufferLength: 10,
+      maxMaxBufferLength: 20,
       highBufferWatchdogPeriod: 2,
     });
 
@@ -592,17 +592,19 @@ describe('resolveSeekTarget', () => {
     });
   });
 
-  it('preserves hls.config.progressive in ultra-low live mode and computes non-oscillating live-edge snaps', () => {
+  it('disables progressive partial-chunk appends and autoStartLoad in ultra-low live mode and computes non-oscillating live-edge snaps', () => {
     const cfg = buildHlsSessionConfig(
       'live',
       { ...DEFAULT_SETTINGS, bufferProfile: 'ultra-low' },
       -1
     );
     const hls = new Hls(cfg);
-    expect(hls.config.progressive).toBe(canStreamProgressively());
+    expect(hls.config.progressive).toBe(false);
+    expect(hls.config.autoStartLoad).toBe(false);
+    expect(canStreamProgressively()).toBe(typeof fetch === 'function');
     hls.destroy();
 
-    // Steady-state 2.5s buffer must never snap
+    // Steady-state 3.5s buffer must never snap
     expect(
       computeUltraLowSnapTarget({
         mode: 'live',
@@ -612,8 +614,8 @@ describe('resolveSeekTarget', () => {
         readyState: 4,
         userPlaybackRate: 1,
         currentTime: 10,
-        forwardBufferSeconds: 2.5,
-        consecutiveHighBufferTicks: 2,
+        forwardBufferSeconds: 3.5,
+        consecutiveHighBufferTicks: 5,
         msSinceLastSnap: 20_000,
       })
     ).toEqual({
@@ -622,7 +624,7 @@ describe('resolveSeekTarget', () => {
       targetTime: 10,
     });
 
-    // Excess drift (>4.5s buffered ahead) snaps on 3rd consecutive tick to 1.6s cushion
+    // Excess drift (>=6.0s buffered ahead) snaps on 6th consecutive tick (3s) to 2.5s cushion
     const tick1 = computeUltraLowSnapTarget({
       mode: 'live',
       isStandaloneVod: false,
@@ -631,14 +633,14 @@ describe('resolveSeekTarget', () => {
       readyState: 4,
       userPlaybackRate: 1,
       currentTime: 12,
-      forwardBufferSeconds: 4.8,
+      forwardBufferSeconds: 6.5,
       consecutiveHighBufferTicks: 0,
       msSinceLastSnap: Infinity,
     });
     expect(tick1.shouldSnap).toBe(false);
     expect(tick1.nextHighBufferTicks).toBe(1);
 
-    const tick3 = computeUltraLowSnapTarget({
+    const tick6 = computeUltraLowSnapTarget({
       mode: 'live',
       isStandaloneVod: false,
       bufferProfile: 'ultra-low',
@@ -646,12 +648,12 @@ describe('resolveSeekTarget', () => {
       readyState: 4,
       userPlaybackRate: 1,
       currentTime: 12,
-      forwardBufferSeconds: 4.8,
-      consecutiveHighBufferTicks: 2,
+      forwardBufferSeconds: 6.5,
+      consecutiveHighBufferTicks: 5,
       msSinceLastSnap: 16_000,
     });
-    expect(tick3.shouldSnap).toBe(true);
-    expect(tick3.nextHighBufferTicks).toBe(0);
-    expect(tick3.targetTime).toBeCloseTo(15.2, 3);
+    expect(tick6.shouldSnap).toBe(true);
+    expect(tick6.nextHighBufferTicks).toBe(0);
+    expect(tick6.targetTime).toBeCloseTo(16.0, 3);
   });
 });

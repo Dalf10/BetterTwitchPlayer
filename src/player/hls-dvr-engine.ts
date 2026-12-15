@@ -133,11 +133,11 @@ export function resolveUltraLowLiveParams(
   ) {
     return {
       lowLatencyMode: true,
-      liveSyncDuration: Math.max(cfg.liveSyncDuration, 1.8),
-      liveMaxLatencyDuration: Math.max(cfg.liveMaxLatencyDuration, 4.5),
+      liveSyncDuration: Math.max(cfg.liveSyncDuration, 2.8),
+      liveMaxLatencyDuration: Math.max(cfg.liveMaxLatencyDuration, 6.0),
       maxLiveSyncPlaybackRate: 1,
-      maxBufferLength: Math.max(cfg.maxBufferLength, 8),
-      maxMaxBufferLength: Math.max(cfg.maxMaxBufferLength, 16),
+      maxBufferLength: Math.max(cfg.maxBufferLength, 10),
+      maxMaxBufferLength: Math.max(cfg.maxMaxBufferLength, 20),
       highBufferWatchdogPeriod: Math.max(cfg.highBufferWatchdogPeriod, 2),
     };
   }
@@ -191,7 +191,7 @@ export function computeUltraLowSnapTarget(
     };
   }
 
-  if (params.forwardBufferSeconds < 4.5) {
+  if (params.forwardBufferSeconds < 6.0) {
     return {
       shouldSnap: false,
       nextHighBufferTicks: 0,
@@ -200,13 +200,13 @@ export function computeUltraLowSnapTarget(
   }
 
   const nextTicks = params.consecutiveHighBufferTicks + 1;
-  if (nextTicks >= 3 && params.msSinceLastSnap >= 15_000) {
+  if (nextTicks >= 6 && params.msSinceLastSnap >= 15_000) {
     return {
       shouldSnap: true,
       nextHighBufferTicks: 0,
       targetTime: Math.max(
         0,
-        params.currentTime + params.forwardBufferSeconds - 1.6
+        params.currentTime + params.forwardBufferSeconds - 2.5
       ),
     };
   }
@@ -344,7 +344,7 @@ export function buildHlsSessionConfig(
 
   const base: Partial<HlsConfig> = {
     enableWorker: true,
-    autoStartLoad: true,
+    autoStartLoad: false,
     startPosition,
     abrEwmaDefaultEstimate: 15_000_000,
     abrBandWidthFactor: 0.9,
@@ -353,7 +353,7 @@ export function buildHlsSessionConfig(
     maxLoadingDelay: 4,
     capLevelToPlayerSize: false,
     lowLatencyMode: isLive ? profile.lowLatencyMode : false,
-    progressive: isLive && profile.lowLatencyMode && canStreamProgressively(),
+    progressive: false,
     maxLiveSyncPlaybackRate: isLive ? profile.maxLiveSyncPlaybackRate : 1,
     liveDurationInfinity: false,
     maxBufferLength: profile.maxBufferLength,
@@ -558,7 +558,6 @@ export class HlsDvrEngine {
   private readonly onVideoPause = () => this.emitTimeline();
   private readonly onVideoTimeUpdate = () => {
     this.checkLiveEdgePlaybackRate();
-    this.checkUltraLowLatencySnap();
     this.emitTimeline();
   };
   private readonly onVideoSeeked = () => {
@@ -1337,7 +1336,8 @@ export class HlsDvrEngine {
     this.currentSourceUrl = sourceUrl;
     this.isFmp4LiveStream = false;
     this.highForwardBufferTicks = 0;
-    this.lastUltraLowSnapAtMs = 0;
+    // Startup grace period so ultra-low snap never seeks during initial buffering.
+    this.lastUltraLowSnapAtMs = Date.now();
 
     const baseConfig = buildHlsSessionConfig(mode, this.settings, startPosition);
     const config: Partial<HlsConfig> = {
@@ -1366,6 +1366,7 @@ export class HlsDvrEngine {
       }
       this.applyPreferredQuality(data.levels.length);
       this.applyLiveSyncPolicy();
+      hls.startLoad(startPosition);
       if (Math.abs(this.video.playbackRate - this.userPlaybackRate) > 0.01) {
         this.video.playbackRate = this.userPlaybackRate;
       }
