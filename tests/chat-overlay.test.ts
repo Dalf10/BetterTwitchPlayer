@@ -757,4 +757,37 @@ describe('ChatOverlay', () => {
     replacer.destroy();
     channelRoot.remove();
   });
+
+  it('injects #btp-pbp-suppress-style, mutes PbP ad videos in chat column, and cleans up on restore', async () => {
+    const container = document.createElement('div');
+    container.className = 'persistent-player';
+    document.body.appendChild(container);
+
+    const rightCol = document.createElement('div');
+    rightCol.className = 'channel-root__right-column';
+    const pbpBox = document.createElement('div');
+    pbpBox.className = 'picture-by-picture-player';
+    const pbpVideo = document.createElement('video');
+    Object.defineProperty(pbpVideo, 'pause', { value: vi.fn(), configurable: true });
+    Object.defineProperty(pbpVideo, 'play', { value: vi.fn().mockResolvedValue(undefined), configurable: true });
+    pbpBox.appendChild(pbpVideo);
+    rightCol.appendChild(pbpBox);
+    document.body.appendChild(rightCol);
+
+    const replacer = new PlayerReplacer({
+      onContainerReady: () => {},
+    });
+    await Promise.resolve();
+
+    expect(document.getElementById('btp-pbp-suppress-style')).not.toBeNull();
+    expect(pbpVideo.muted).toBe(true);
+    expect(pbpVideo.getAttribute('data-btp-suppressed')).toBe('true');
+
+    replacer.destroy();
+    expect(document.getElementById('btp-pbp-suppress-style')).toBeNull();
+    expect(pbpVideo.getAttribute('data-btp-suppressed')).toBeNull();
+
+    container.remove();
+    rightCol.remove();
+  });
 });

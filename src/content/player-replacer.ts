@@ -7,10 +7,31 @@ const PLAYER_CONTAINER_SELECTORS = [
 const HOST_ELEMENT_ID = 'btp-player-host';
 const THEATER_CLASS = 'btp-theater-mode';
 const THEATER_STYLE_ID = 'btp-theater-style';
+const PBP_SUPPRESS_STYLE_ID = 'btp-pbp-suppress-style';
 const SUPPRESSED_ATTR = 'data-btp-suppressed';
 const HIDDEN_OVERLAY_ATTR = 'data-btp-hidden-overlay';
 const DEFAULT_SEARCH_TIMEOUT_MS = 15000;
 const DEFAULT_RETRY_INTERVAL_MS = 300;
+
+const PBP_SUPPRESS_CSS = `
+[class*="picture-by-picture"],
+.pbyp-player-instance,
+[data-test-selector*="picture-by-picture"],
+[data-a-target*="picture-by-picture"],
+[data-test-selector*="pbyp"] {
+  display: none !important;
+}
+`;
+
+const PBP_VIDEO_SELECTORS = [
+  '[class*="picture-by-picture"] video',
+  '.pbyp-player-instance video',
+  '[data-test-selector*="picture-by-picture"] video',
+  '[data-a-target*="picture-by-picture"] video',
+  '[data-test-selector*="pbyp"] video',
+  '.channel-root__right-column video',
+  '[data-a-target="right-column-chat-bar"] video',
+].join(', ');
 
 const THEATER_BUTTON_SELECTORS = [
   '[data-a-target="player-theatre-mode-button"]',
@@ -99,6 +120,7 @@ export class PlayerReplacer {
 
   private findObserver: MutationObserver | null = null;
   private containerObserver: MutationObserver | null = null;
+  private pbpObserver: MutationObserver | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private retryTimer: number | null = null;
   private timeoutTimer: number | null = null;
@@ -295,6 +317,12 @@ export class PlayerReplacer {
       this.containerObserver = null;
     }
 
+    if (this.pbpObserver) {
+      this.pbpObserver.disconnect();
+      this.pbpObserver = null;
+    }
+    document.getElementById(PBP_SUPPRESS_STYLE_ID)?.remove();
+
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;
@@ -343,6 +371,26 @@ export class PlayerReplacer {
     }
     this.destroyed = true;
     this.restoreNativePlayer();
+  }
+
+  /**
+   * Keeps suppressed native Twitch `<video>` elements roughly aligned with our VOD
+   * playback time (while keeping them paused & muted) so Twitch's native VOD chat
+   * sidebar advances alongside our player.
+   */
+  public syncSuppressedVideoTime(seconds: number): void {
+    if (this.destroyed || !Number.isFinite(seconds) || seconds < 0) {
+      return;
+    }
+    for (const video of this.suppressedVideos.keys()) {
+      try {
+        if (Math.abs(video.currentTime - seconds) >= 2.5) {
+          video.currentTime = seconds;
+        }
+      } catch {
+        // Ignore seek errors on unready or detached native video elements.
+      }
+    }
   }
 
   private stopSearchTimers(): void {
@@ -405,6 +453,8 @@ export class PlayerReplacer {
     container.appendChild(hostEl);
 
     this.neutralizeContainerContents(container);
+    this.setPbpSuppression(true);
+    this.neutralizePbpVideos();
 
     this.containerObserver = new MutationObserver(() => {
       if (!this.destroyed && this.containerEl) {
@@ -412,6 +462,37 @@ export class PlayerReplacer {
       }
     });
     this.containerObserver.observe(container, { childList: true, subtree: true });
+
+    const pbpTarget =
+      document.querySelector<HTMLElement>(
+        '.channel-root__right-column, [data-a-target="right-column-chat-bar"]'
+      ) ?? document.body;
+    if (pbpTarget) {
+      this.pbpObserver = new MutationObserver((mutations) => {
+        if (this.destroyed) {
+          return;
+        }
+        for (const mutation of mutations) {
+          for (const added of mutation.addedNodes) {
+            if (added.nodeType !== Node.ELEMENT_NODE) {
+              continue;
+            }
+            const elem = added as Element;
+            if (
+              elem.tagName.toLowerCase() === 'video' ||
+              elem.matches(
+                '[class*="picture-by-picture"], .pbyp-player-instance, [data-test-selector*="picture-by-picture"], [data-a-target*="picture-by-picture"], [data-test-selector*="pbyp"]'
+              ) ||
+              elem.querySelector('video') !== null
+            ) {
+              this.neutralizePbpVideos(pbpTarget);
+              return;
+            }
+          }
+        }
+      });
+      this.pbpObserver.observe(pbpTarget, { childList: true, subtree: true });
+    }
 
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => {
@@ -517,6 +598,29 @@ export class PlayerReplacer {
       this.hostEl.style.height = `${clampedHeight}px`;
     } else {
       this.hostEl.style.height = '100%';
+    }
+  }
+
+  private setPbpSuppression(enabled: boolean): void {
+    if (enabled) {
+      if (!document.getElementById(PBP_SUPPRESS_STYLE_ID)) {
+        const styleEl = document.createElement('style');
+        styleEl.id = PBP_SUPPRESS_STYLE_ID;
+        styleEl.textContent = PBP_SUPPRESS_CSS;
+        (document.head ?? document.documentElement).appendChild(styleEl);
+      }
+      return;
+    }
+    document.getElementById(PBP_SUPPRESS_STYLE_ID)?.remove();
+  }
+
+  private neutralizePbpVideos(root: ParentNode = document): void {
+    const videos = root.querySelectorAll<HTMLVideoElement>(PBP_VIDEO_SELECTORS);
+    for (const video of videos) {
+      if (this.hostEl && this.hostEl.contains(video)) {
+        continue;
+      }
+      this.suppressVideo(video);
     }
   }
 

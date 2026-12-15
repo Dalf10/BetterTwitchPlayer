@@ -8,6 +8,12 @@ import {
   HybridTimeline,
   ratioToEpochMs,
 } from '../src/ui/timeline';
+import {
+  parseTwitchStoryboardInfo,
+  pickLowestVideoVariantUrl,
+  resolveStoryboardFrame,
+  TimelinePreviewProvider,
+} from '../src/player/storyboard-preview';
 
 function makeTimelineState(overrides: Partial<TimelineState> = {}): TimelineState {
   return {
@@ -266,6 +272,229 @@ describe('HybridTimeline', () => {
     // Hover at live edge (100%)
     root.dispatchEvent(new MouseEvent('mousemove', { clientX: 100, bubbles: true }));
     expect(badge.textContent).toBe('LIVE');
+
+    timeline.destroy();
+    container.remove();
+  });
+
+  it('parses Twitch storyboards, resolves sprite frames, and renders hover previews in HybridTimeline', () => {
+    const infoJson = JSON.stringify([
+      {
+        quality: 'low',
+        width: 110,
+        height: 62,
+        count: 100,
+        rows: 5,
+        cols: 5,
+        interval: 10,
+        images: ['low-0.jpg'],
+      },
+      {
+        quality: 'medium',
+        width: 220,
+        height: 124,
+        count: 60,
+        rows: 5,
+        cols: 5,
+        interval: 10,
+        images: ['med-0.jpg', 'med-1.jpg', 'med-2.jpg'],
+      },
+    ]);
+    const infoUrl = 'https://vod-storyboards.twitch.tv/abc/storyboards/123-info.json';
+    const spec = parseTwitchStoryboardInfo(infoJson, infoUrl);
+    expect(spec).not.toBeNull();
+    expect(spec?.sheets[0].url).toBe(
+      'https://vod-storyboards.twitch.tv/abc/storyboards/med-0.jpg'
+    );
+
+    // Offset 275s -> frameIndex = 27 -> sheet 1 (med-1.jpg), indexInSheet = 2 -> row 0, col 2
+    const frame = resolveStoryboardFrame(spec!, 275);
+    expect(frame).toEqual({
+      kind: 'sprite',
+      url: 'https://vod-storyboards.twitch.tv/abc/storyboards/med-1.jpg',
+      cols: 5,
+      rows: 5,
+      col: 2,
+      row: 0,
+    });
+
+    const provider = new TimelinePreviewProvider();
+    provider.setStoryboard(spec);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const timeline = new HybridTimeline(container, vi.fn());
+    timeline.setPreviewResolver((hoverEpochMs, state) =>
+      provider.resolvePreview(hoverEpochMs, state)
+    );
+
+    timeline.update(
+      makeTimelineState({
+        mode: 'vod-dvr',
+        isStandaloneVod: true,
+        isLiveEdge: false,
+        timelineStartEpochMs: 0,
+        liveEdgeEpochMs: 600_000,
+        vodStartEpochMs: 0,
+        vodAvailable: true,
+      })
+    );
+
+    const track = container.querySelector('.btp-timeline-track') as HTMLElement;
+    const root = container.querySelector('.btp-timeline') as HTMLElement;
+    const previewEl = container.querySelector('.btp-tooltip-preview') as HTMLElement;
+    expect(previewEl).not.toBeNull();
+
+    vi.spyOn(track, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      right: 100,
+      width: 100,
+      top: 0,
+      bottom: 10,
+      height: 10,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    // Hover at ~45.8% of 600s (~275s) -> displays med-1.jpg sprite frame
+    root.dispatchEvent(new MouseEvent('mousemove', { clientX: 46, bubbles: true }));
+    expect(previewEl.classList.contains('btp-visible')).toBe(true);
+    expect(previewEl.style.backgroundImage).toContain('med-1.jpg');
+    expect(previewEl.style.backgroundSize).toBe('500% 500%');
+
+    // Clearing resolver hides preview
+    timeline.setPreviewResolver(null);
+    root.dispatchEvent(new MouseEvent('mousemove', { clientX: 46, bubbles: true }));
+    expect(previewEl.classList.contains('btp-visible')).toBe(false);
+
+    timeline.destroy();
+    container.remove();
+  });
+
+  it('parses Twitch object sheet-list storyboards with millisecond intervals', () => {
+    const infoJson = JSON.stringify({
+      width: 160,
+      height: 90,
+      interval: 1000.0,
+      images: [
+        { file: '0-0.jpg', rows: 5, cols: 5, count: 25 },
+        { file: '0-1.jpg', rows: 5, cols: 5, count: 25 },
+      ],
+    });
+    const infoUrl =
+      'https://d1m7jfoe9zdc1j.cloudfront.net/abc/storyboards/999-info.json';
+    const spec = parseTwitchStoryboardInfo(infoJson, infoUrl);
+    expect(spec).not.toBeNull();
+    expect(spec?.intervalSeconds).toBe(1);
+    expect(spec?.totalCount).toBe(50);
+
+    // Offset 27s -> frameIndex 27 -> second sheet (0-1.jpg), index 2 -> row 0, col 2
+    const frame = resolveStoryboardFrame(spec!, 27);
+    expect(frame).toEqual({
+      kind: 'sprite',
+      url: 'https://d1m7jfoe9zdc1j.cloudfront.net/abc/storyboards/0-1.jpg',
+      cols: 5,
+      rows: 5,
+      col: 2,
+      row: 0,
+    });
+  });
+
+  it('parses Twitch qualities timed-image storyboard format', () => {
+    const infoJson = JSON.stringify({
+      template:
+        'https://d1m7jfoe9zdc1j.cloudfront.net/abc/storyboards/1/%{quality}/%{index}.jpg',
+      qualities: [
+        {
+          quality: 'trimmed',
+          width: 80,
+          height: 45,
+          images: [{ path: 'marquee/0.jpg', start: 0, duration: 60000 }],
+        },
+        {
+          quality: 'default',
+          width: 160,
+          height: 90,
+          images: [
+            { path: '0.jpg', start: 0, duration: 5000 },
+            { path: '1.jpg', start: 5000, duration: 5000 },
+          ],
+        },
+      ],
+    });
+    const infoUrl =
+      'https://d1m7jfoe9zdc1j.cloudfront.net/abc/storyboards/1/info.json';
+    const spec = parseTwitchStoryboardInfo(infoJson, infoUrl);
+    expect(spec).not.toBeNull();
+    expect(spec?.timedImages).toHaveLength(2);
+
+    expect(resolveStoryboardFrame(spec!, 2)).toEqual({
+      kind: 'image',
+      url: 'https://d1m7jfoe9zdc1j.cloudfront.net/abc/storyboards/1/default/0.jpg',
+    });
+    expect(resolveStoryboardFrame(spec!, 7)).toEqual({
+      kind: 'image',
+      url: 'https://d1m7jfoe9zdc1j.cloudfront.net/abc/storyboards/1/default/1.jpg',
+    });
+  });
+
+  it('picks lowest video variant skipping audio_only and refreshes open timeline hover previews asynchronously', () => {
+    const masterM3u8 = [
+      '#EXTM3U',
+      '#EXT-X-STREAM-INF:BANDWIDTH=6500000,RESOLUTION=1920x1080,VIDEO="chunked"',
+      'https://cdn.example.com/1080p.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=120000,VIDEO="audio_only"',
+      'https://cdn.example.com/audio.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=230000,RESOLUTION=284x160,VIDEO="160p30"',
+      'https://cdn.example.com/160p.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720,VIDEO="720p60"',
+      'https://cdn.example.com/720p.m3u8',
+    ].join('\n');
+
+    expect(pickLowestVideoVariantUrl(masterM3u8)).toBe(
+      'https://cdn.example.com/160p.m3u8'
+    );
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const timeline = new HybridTimeline(container, vi.fn());
+    let readyFrame: { kind: 'image'; url: string } | null = null;
+    timeline.setPreviewResolver(() => readyFrame);
+    timeline.update(
+      makeTimelineState({
+        mode: 'vod-dvr',
+        isStandaloneVod: true,
+        isLiveEdge: false,
+        timelineStartEpochMs: 0,
+        liveEdgeEpochMs: 100_000,
+        vodStartEpochMs: 0,
+        vodAvailable: true,
+      })
+    );
+
+    const track = container.querySelector('.btp-timeline-track') as HTMLElement;
+    const root = container.querySelector('.btp-timeline') as HTMLElement;
+    const previewEl = container.querySelector('.btp-tooltip-preview') as HTMLElement;
+    vi.spyOn(track, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      right: 100,
+      width: 100,
+      top: 0,
+      bottom: 10,
+      height: 10,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    root.dispatchEvent(new MouseEvent('mousemove', { clientX: 50, bubbles: true }));
+    expect(previewEl.classList.contains('btp-visible')).toBe(false);
+
+    readyFrame = { kind: 'image', url: 'data:image/jpeg;base64,AAA' };
+    timeline.refreshHoverPreview();
+    expect(previewEl.classList.contains('btp-visible')).toBe(true);
+    expect(previewEl.style.backgroundImage).toContain('data:image/jpeg;base64,AAA');
 
     timeline.destroy();
     container.remove();

@@ -209,6 +209,7 @@ export function promoteTwitchPrefetch(m3u8Text: string): string {
   if (
     !m3u8Text.includes('#EXT-X-TWITCH-PREFETCH:') ||
     m3u8Text.includes('#EXT-X-PART:') ||
+    m3u8Text.includes('#EXT-X-DISCONTINUITY') ||
     /stitched-ad|x-tv-twitch-ad/i.test(m3u8Text)
   ) {
     return m3u8Text;

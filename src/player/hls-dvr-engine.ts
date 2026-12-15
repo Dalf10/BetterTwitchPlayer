@@ -40,7 +40,6 @@ import { DvrRingBuffer, type SegmentEntry } from './dvr-ring-buffer';
 import {
   buildVirtualPlaylist,
   parseMediaPlaylistSegments,
-  promoteTwitchPrefetch,
 } from './virtual-playlist';
 
 export type EngineEvent =
@@ -134,11 +133,11 @@ export function resolveUltraLowLiveParams(
   ) {
     return {
       lowLatencyMode: true,
-      liveSyncDuration: Math.max(cfg.liveSyncDuration, 1.1),
-      liveMaxLatencyDuration: Math.max(cfg.liveMaxLatencyDuration, 3.2),
+      liveSyncDuration: Math.max(cfg.liveSyncDuration, 1.8),
+      liveMaxLatencyDuration: Math.max(cfg.liveMaxLatencyDuration, 4.5),
       maxLiveSyncPlaybackRate: 1,
-      maxBufferLength: Math.max(cfg.maxBufferLength, 6),
-      maxMaxBufferLength: Math.max(cfg.maxMaxBufferLength, 12),
+      maxBufferLength: Math.max(cfg.maxBufferLength, 8),
+      maxMaxBufferLength: Math.max(cfg.maxMaxBufferLength, 16),
       highBufferWatchdogPeriod: Math.max(cfg.highBufferWatchdogPeriod, 2),
     };
   }
@@ -192,7 +191,7 @@ export function computeUltraLowSnapTarget(
     };
   }
 
-  if (params.forwardBufferSeconds < 2.15) {
+  if (params.forwardBufferSeconds < 4.5) {
     return {
       shouldSnap: false,
       nextHighBufferTicks: 0,
@@ -201,13 +200,13 @@ export function computeUltraLowSnapTarget(
   }
 
   const nextTicks = params.consecutiveHighBufferTicks + 1;
-  if (nextTicks >= 3 && params.msSinceLastSnap >= 8000) {
+  if (nextTicks >= 3 && params.msSinceLastSnap >= 15_000) {
     return {
       shouldSnap: true,
       nextHighBufferTicks: 0,
       targetTime: Math.max(
         0,
-        params.currentTime + params.forwardBufferSeconds - 0.95
+        params.currentTime + params.forwardBufferSeconds - 1.6
       ),
     };
   }
@@ -347,7 +346,11 @@ export function buildHlsSessionConfig(
     enableWorker: true,
     autoStartLoad: true,
     startPosition,
-    abrEwmaDefaultEstimate: 10_000_000,
+    abrEwmaDefaultEstimate: 15_000_000,
+    abrBandWidthFactor: 0.9,
+    abrBandWidthUpFactor: 0.85,
+    maxStarvationDelay: 4,
+    maxLoadingDelay: 4,
     capLevelToPlayerSize: false,
     lowLatencyMode: isLive ? profile.lowLatencyMode : false,
     progressive: isLive && profile.lowLatencyMode && canStreamProgressively(),
@@ -391,6 +394,16 @@ function createSyntheticStats(byteLength: number): LoaderStats {
     parsing: { start: now, end: now },
     buffering: { start: now, first: now, end: now },
   };
+}
+
+function getPayloadByteLength(data: unknown): number {
+  if (data instanceof ArrayBuffer) {
+    return data.byteLength;
+  }
+  if (ArrayBuffer.isView(data)) {
+    return data.byteLength;
+  }
+  return 0;
 }
 
 function cloneToArrayBuffer(data: unknown): ArrayBuffer | null {
@@ -514,6 +527,8 @@ export class HlsDvrEngine {
   private lastCapturedSn: number | null = null;
 
   private adSwapActive = false;
+  private adSwapRecoveryCount = 0;
+  private lastAdSwapAtMs = 0;
   private backupVariantUrl: string | null = null;
   private backupFetchPromise: Promise<BackupLivePlaylistResult | null> | null = null;
   private authToken?: string;
@@ -531,6 +546,7 @@ export class HlsDvrEngine {
   private currentSourceUrl: string | null = null;
   private isFmp4LiveStream = false;
   private disablePrefetchForSession = false;
+  private levelParsingRecoveryCount = 0;
   private highForwardBufferTicks = 0;
   private lastUltraLowSnapAtMs = 0;
   private readonly failedLevelIndices = new Set<number>();
@@ -579,6 +595,14 @@ export class HlsDvrEngine {
     this.attachVideoListeners();
     this.timelineTimer = setInterval(() => {
       if (!this.destroyed && (this.streamInfo || this.isStandaloneVod)) {
+        if (
+          this.adSwapActive &&
+          this.lastAdSwapAtMs > 0 &&
+          Date.now() - this.lastAdSwapAtMs > 10_000
+        ) {
+          this.setAdSwapActive(false);
+          this.backupVariantUrl = null;
+        }
         this.checkLiveEdgePlaybackRate();
         this.checkUltraLowLatencySnap();
         this.emitTimeline();
@@ -607,6 +631,7 @@ export class HlsDvrEngine {
     this.isStandaloneVod = false;
     this.vodDurationSeconds = 0;
     this.setAdSwapActive(false);
+    this.adSwapRecoveryCount = 0;
     this.backupVariantUrl = null;
     this.backupFetchPromise = null;
     this.streamInfo = streamInfo;
@@ -620,6 +645,7 @@ export class HlsDvrEngine {
     this.networkRetryCount = 0;
     this.isFmp4LiveStream = false;
     this.disablePrefetchForSession = false;
+    this.levelParsingRecoveryCount = 0;
     this.highForwardBufferTicks = 0;
     this.lastUltraLowSnapAtMs = 0;
     this.failedLevelIndices.clear();
@@ -650,6 +676,7 @@ export class HlsDvrEngine {
     this.vodDurationSeconds = Math.max(0, vodInfo.lengthSeconds);
     this.streamInfo = null;
     this.setAdSwapActive(false);
+    this.adSwapRecoveryCount = 0;
     this.backupVariantUrl = null;
     this.backupFetchPromise = null;
     this.activeMediaPlaylistUrl = null;
@@ -664,6 +691,7 @@ export class HlsDvrEngine {
     this.networkRetryCount = 0;
     this.isFmp4LiveStream = false;
     this.disablePrefetchForSession = false;
+    this.levelParsingRecoveryCount = 0;
     this.highForwardBufferTicks = 0;
     this.lastUltraLowSnapAtMs = 0;
     this.failedLevelIndices.clear();
@@ -826,7 +854,6 @@ export class HlsDvrEngine {
 
   setQuality(levelIndex: number): void {
     this.desiredLevelIndex = levelIndex;
-    this.disablePrefetchForSession = false;
     if (levelIndex >= 0) {
       this.failedLevelIndices.delete(levelIndex);
       this.cleanRestartAttemptedLevels.delete(levelIndex);
@@ -1393,6 +1420,7 @@ export class HlsDvrEngine {
       if (this.destroyed || this.hls !== hls) {
         return;
       }
+      this.levelParsingRecoveryCount = 0;
       this.pendingTargetEpochMs = null;
       this.emit('loading', false);
       this.emitTimeline();
@@ -1465,24 +1493,19 @@ export class HlsDvrEngine {
             if (engine.mode === 'live' && isMediaPlaylist) {
               const playlistText = response.data as string;
               if (engine.settings.adSwapEnabled && hasStitchedAd(playlistText)) {
-                engine.setAdSwapActive(true);
                 void engine.resolveBackupPlaylist().then((clean) => {
                   if (this.localAborted || this.localDestroyed || engine.destroyed) {
                     return;
                   }
-                  let finalResponse: LoaderResponse = clean
+                  if (clean) {
+                    engine.lastAdSwapAtMs = Date.now();
+                    engine.setAdSwapActive(true);
+                  } else {
+                    engine.setAdSwapActive(false);
+                  }
+                  const finalResponse: LoaderResponse = clean
                     ? { url: clean.url, data: clean.text }
                     : response;
-                  if (
-                    engine.settings.bufferProfile === 'ultra-low' &&
-                    !engine.disablePrefetchForSession &&
-                    typeof finalResponse.data === 'string'
-                  ) {
-                    finalResponse = {
-                      ...finalResponse,
-                      data: promoteTwitchPrefetch(finalResponse.data),
-                    };
-                  }
                   engine.handleNetworkLoadSuccess(ctx, finalResponse);
                   callbacks.onSuccess(finalResponse, stats, ctx, networkDetails);
                 });
@@ -1490,28 +1513,8 @@ export class HlsDvrEngine {
               }
 
               engine.setAdSwapActive(false);
+              engine.adSwapRecoveryCount = 0;
               engine.backupVariantUrl = null;
-
-              if (
-                engine.settings.bufferProfile === 'ultra-low' &&
-                !engine.disablePrefetchForSession
-              ) {
-                const promoted = promoteTwitchPrefetch(playlistText);
-                if (promoted !== playlistText) {
-                  const promotedResponse: LoaderResponse = {
-                    ...response,
-                    data: promoted,
-                  };
-                  engine.handleNetworkLoadSuccess(ctx, promotedResponse);
-                  callbacks.onSuccess(
-                    promotedResponse,
-                    stats,
-                    ctx,
-                    networkDetails
-                  );
-                  return;
-                }
-              }
             }
 
             engine.handleNetworkLoadSuccess(ctx, response);
@@ -1591,9 +1594,8 @@ export class HlsDvrEngine {
               progressiveChunks.length = 0;
               return;
             }
-            const rawBytes = cloneToArrayBuffer(response.data);
             const fullPayload =
-              (!rawBytes || rawBytes.byteLength === 0) &&
+              getPayloadByteLength(response.data) === 0 &&
               progressiveChunks.length > 0
                 ? concatUint8Arrays(progressiveChunks)
                 : response.data;
@@ -2038,12 +2040,38 @@ export class HlsDvrEngine {
     if (
       this.mode === 'live' &&
       !this.disablePrefetchForSession &&
-      data.details === Hls.ErrorDetails.FRAG_PARSING_ERROR
+      (data.details === Hls.ErrorDetails.FRAG_PARSING_ERROR ||
+        data.details === Hls.ErrorDetails.LEVEL_PARSING_ERROR)
     ) {
       this.disablePrefetchForSession = true;
     }
 
     if (!data.fatal) {
+      return;
+    }
+
+    if (
+      this.adSwapActive &&
+      this.mode === 'live' &&
+      this.currentSourceUrl &&
+      this.adSwapRecoveryCount < 3
+    ) {
+      this.adSwapRecoveryCount += 1;
+      this.backupVariantUrl = null;
+      this.setAdSwapActive(false);
+      this.restartCurrentSession(true);
+      return;
+    }
+
+    if (
+      data.details === Hls.ErrorDetails.LEVEL_PARSING_ERROR &&
+      this.mode === 'live' &&
+      this.currentSourceUrl &&
+      this.levelParsingRecoveryCount < 3
+    ) {
+      this.levelParsingRecoveryCount += 1;
+      this.disablePrefetchForSession = true;
+      this.restartCurrentSession(true);
       return;
     }
 
@@ -2125,9 +2153,18 @@ export class HlsDvrEngine {
       }
     }
 
+    const rawMessage = data.reason || data.error?.message || data.details;
+    const safeMessage =
+      typeof rawMessage === 'string' &&
+      !rawMessage.includes('#EXTM3U') &&
+      !rawMessage.includes('#EXTINF') &&
+      rawMessage.length <= 180
+        ? rawMessage
+        : data.details || 'Errore HLS';
+
     this.emit('loading', false);
     this.emit('error', {
-      message: data.reason || data.error?.message || data.details,
+      message: safeMessage,
       type: data.type,
       details: data.details,
     });
@@ -2353,6 +2390,9 @@ export class HlsDvrEngine {
   }
 
   private setAdSwapActive(active: boolean): void {
+    if (!active) {
+      this.lastAdSwapAtMs = 0;
+    }
     if (this.adSwapActive !== active) {
       this.adSwapActive = active;
       this.emit('adSwap', active);

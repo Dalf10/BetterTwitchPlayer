@@ -560,21 +560,21 @@ describe('resolveSeekTarget', () => {
 
     expect(resolveUltraLowLiveParams(ultraLow, false, false)).toEqual({
       lowLatencyMode: true,
-      liveSyncDuration: 0.7,
-      liveMaxLatencyDuration: 2.2,
-      maxLiveSyncPlaybackRate: 1.08,
-      maxBufferLength: 3,
-      maxMaxBufferLength: 6,
-      highBufferWatchdogPeriod: 1,
+      liveSyncDuration: 1.5,
+      liveMaxLatencyDuration: 4.0,
+      maxLiveSyncPlaybackRate: 1.05,
+      maxBufferLength: 6,
+      maxMaxBufferLength: 12,
+      highBufferWatchdogPeriod: 2,
     });
 
     expect(resolveUltraLowLiveParams(ultraLow, true, false)).toEqual({
       lowLatencyMode: true,
-      liveSyncDuration: 1.1,
-      liveMaxLatencyDuration: 3.2,
+      liveSyncDuration: 1.8,
+      liveMaxLatencyDuration: 4.5,
       maxLiveSyncPlaybackRate: 1,
-      maxBufferLength: 6,
-      maxMaxBufferLength: 12,
+      maxBufferLength: 8,
+      maxMaxBufferLength: 16,
       highBufferWatchdogPeriod: 2,
     });
 
@@ -602,7 +602,7 @@ describe('resolveSeekTarget', () => {
     expect(hls.config.progressive).toBe(canStreamProgressively());
     hls.destroy();
 
-    // Steady-state 1.0s buffer must never snap
+    // Steady-state 2.5s buffer must never snap
     expect(
       computeUltraLowSnapTarget({
         mode: 'live',
@@ -612,7 +612,7 @@ describe('resolveSeekTarget', () => {
         readyState: 4,
         userPlaybackRate: 1,
         currentTime: 10,
-        forwardBufferSeconds: 1.1,
+        forwardBufferSeconds: 2.5,
         consecutiveHighBufferTicks: 2,
         msSinceLastSnap: 20_000,
       })
@@ -622,7 +622,7 @@ describe('resolveSeekTarget', () => {
       targetTime: 10,
     });
 
-    // Startup clamp with 2.4s buffered ahead snaps on 3rd consecutive tick to 0.95s cushion
+    // Excess drift (>4.5s buffered ahead) snaps on 3rd consecutive tick to 1.6s cushion
     const tick1 = computeUltraLowSnapTarget({
       mode: 'live',
       isStandaloneVod: false,
@@ -631,7 +631,7 @@ describe('resolveSeekTarget', () => {
       readyState: 4,
       userPlaybackRate: 1,
       currentTime: 12,
-      forwardBufferSeconds: 2.4,
+      forwardBufferSeconds: 4.8,
       consecutiveHighBufferTicks: 0,
       msSinceLastSnap: Infinity,
     });
@@ -646,12 +646,12 @@ describe('resolveSeekTarget', () => {
       readyState: 4,
       userPlaybackRate: 1,
       currentTime: 12,
-      forwardBufferSeconds: 2.45,
+      forwardBufferSeconds: 4.8,
       consecutiveHighBufferTicks: 2,
-      msSinceLastSnap: 9000,
+      msSinceLastSnap: 16_000,
     });
     expect(tick3.shouldSnap).toBe(true);
     expect(tick3.nextHighBufferTicks).toBe(0);
-    expect(tick3.targetTime).toBeCloseTo(13.5, 3);
+    expect(tick3.targetTime).toBeCloseTo(15.2, 3);
   });
 });

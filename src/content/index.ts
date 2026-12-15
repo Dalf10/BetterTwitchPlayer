@@ -1,4 +1,8 @@
 import { HlsDvrEngine } from '../player/hls-dvr-engine';
+import {
+  parseTwitchStoryboardInfo,
+  TimelinePreviewProvider,
+} from '../player/storyboard-preview';
 import { loadSettings, onSettingsChanged, saveSettings } from '../shared/settings';
 import type {
   BackgroundRequest,
@@ -91,6 +95,7 @@ class BetterTwitchController {
   private chatObserver: ChatObserver | null = null;
   private ircChat: TwitchIrcChat | null = null;
   private chatHistory: ChatHistorySync | null = null;
+  private previewProvider: TimelinePreviewProvider | null = null;
   private emoteMap = new Map<string, ThirdPartyEmote>();
   private emoteLoadSeq = 0;
   private appliedEmoteSeq = 0;
@@ -197,6 +202,9 @@ class BetterTwitchController {
 
     this.chatHistory?.destroy();
     this.chatHistory = null;
+
+    this.previewProvider?.clear();
+    this.previewProvider = null;
 
     this.emoteMap.clear();
     this.emoteLoadSeq++;
@@ -512,6 +520,13 @@ class BetterTwitchController {
     this.ui = ui;
     this.engine = engine;
     this.chatHistory = chatHistory;
+    this.previewProvider = new TimelinePreviewProvider();
+    this.previewProvider.setOnFrameReady(() => {
+      this.ui?.refreshTimelinePreview();
+    });
+    ui.setTimelinePreviewResolver((hoverEpochMs, state) =>
+      this.previewProvider?.resolvePreview(hoverEpochMs, state) ?? null
+    );
 
     const recordIncomingChat = (rawMsg: ChatMessage): void => {
       if (gen !== this.sessionGeneration || !this.chatHistory) {
@@ -565,9 +580,9 @@ class BetterTwitchController {
       this.ircChat = new TwitchIrcChat(route.channel, recordIncomingChat);
     }
 
-    const syncTimelineAndChat = (): void => {
+    const syncTimelineAndChat = () => {
       if (gen !== this.sessionGeneration || !this.engine || !this.ui) {
-        return;
+        return null;
       }
       const timelineState = this.engine.getTimelineState();
       this.ui.updateTimeline(timelineState);
@@ -575,6 +590,7 @@ class BetterTwitchController {
         timelineState,
         this.settings.chatOverlayMaxMessages
       );
+      return timelineState;
     };
 
     this.unsubEngine = [
@@ -617,11 +633,21 @@ class BetterTwitchController {
       if (gen !== this.sessionGeneration || !this.engine || !this.ui) {
         return;
       }
-      syncTimelineAndChat();
+      const timelineState = syncTimelineAndChat();
+      if (timelineState) {
+        if (this.isStandaloneVodSession) {
+          this.replacer?.syncSuppressedVideoTime(timelineState.currentEpochMs / 1000);
+        } else {
+          this.previewProvider?.captureLiveSnapshot(
+            this.ui.getVideoElement(),
+            timelineState.currentEpochMs
+          );
+        }
+      }
       if (this.settings.showStats) {
         this.ui.updateStats(this.engine.getStats());
       }
-    }, 250);
+    }, 500);
 
     ui.setLoading(true);
     ui.setError(null);
@@ -639,6 +665,27 @@ class BetterTwitchController {
         this.load7TvEmotes(info.channelUserId, gen);
       }
 
+      const storyboardUrl =
+        route.kind === 'vod'
+          ? (info as VodStreamInfo).seekPreviewsURL
+          : (info as LiveStreamInfo).vodSeekPreviewsUrl;
+      if (storyboardUrl) {
+        void requestBackground<string>({
+          type: 'FETCH_TEXT',
+          url: storyboardUrl,
+        })
+          .then((text) => {
+            if (gen !== this.sessionGeneration || !this.previewProvider) {
+              return;
+            }
+            const spec = parseTwitchStoryboardInfo(text, storyboardUrl);
+            if (spec) {
+              this.previewProvider.setStoryboard(spec);
+            }
+          })
+          .catch(() => {});
+      }
+
       if (route.kind === 'live') {
         const liveInfo = info as LiveStreamInfo;
         if (!liveInfo.isLive || !liveInfo.liveMasterPlaylistUrl) {
@@ -648,11 +695,15 @@ class BetterTwitchController {
         }
         this.activeVodId = liveInfo.vodAvailable ? liveInfo.vodId : null;
         this.activeVodStartEpochMs = liveInfo.vodStartedAtMs ?? 0;
+        this.previewProvider?.setVodMasterPlaylist(
+          liveInfo.vodAvailable ? liveInfo.vodMasterPlaylistText : null
+        );
         engine.load(liveInfo);
       } else {
         const vodInfo = info as VodStreamInfo;
         this.activeVodId = vodInfo.vodId;
         this.activeVodStartEpochMs = 0;
+        this.previewProvider?.setVodMasterPlaylist(vodInfo.vodMasterPlaylistText);
         engine.loadVod(vodInfo, route.startSeconds);
       }
     } catch (err) {

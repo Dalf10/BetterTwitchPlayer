@@ -1,5 +1,5 @@
 import { LIVE_EDGE_SNAP_THRESHOLD_MS } from '../shared/constants';
-import type { TimelineState } from '../shared/types';
+import type { TimelinePreviewFrame, TimelineState } from '../shared/types';
 
 export interface TimelineGeometry {
   totalMs: number;
@@ -123,14 +123,25 @@ export class HybridTimeline {
   private readonly playedEl: HTMLDivElement;
   private readonly thumbEl: HTMLDivElement;
   private readonly tooltipEl: HTMLDivElement;
+  private readonly tooltipPreviewEl: HTMLDivElement;
   private readonly tooltipOffsetEl: HTMLSpanElement;
   private readonly tooltipElapsedEl: HTMLSpanElement;
   private readonly tooltipBadgeEl: HTMLSpanElement;
+
+  private previewResolver:
+    | ((hoverEpochMs: number, state: TimelineState) => TimelinePreviewFrame | null)
+    | null = null;
 
   private state: TimelineState = { ...DEFAULT_TIMELINE_STATE };
   private isDragging = false;
   private activePointerId: number | null = null;
   private suppressNextClick = false;
+  private lastHoverRatio: number | null = null;
+  private lastPlayheadPct = '';
+  private lastPlayheadVal = '';
+  private lastBufDisplay = '';
+  private lastBufLeft = '';
+  private lastBufWidth = '';
   private destroyed = false;
 
   constructor(container: HTMLElement, onSeekEpoch: (epochMs: number) => void) {
@@ -165,6 +176,9 @@ export class HybridTimeline {
     this.tooltipEl = document.createElement('div');
     this.tooltipEl.className = 'btp-timeline-tooltip';
 
+    this.tooltipPreviewEl = document.createElement('div');
+    this.tooltipPreviewEl.className = 'btp-tooltip-preview';
+
     const tooltipRowEl = document.createElement('div');
     tooltipRowEl.className = 'btp-tooltip-row';
 
@@ -179,7 +193,7 @@ export class HybridTimeline {
     this.tooltipBadgeEl = document.createElement('span');
     this.tooltipBadgeEl.className = 'btp-tooltip-badge btp-badge-live';
 
-    this.tooltipEl.append(tooltipRowEl, this.tooltipBadgeEl);
+    this.tooltipEl.append(this.tooltipPreviewEl, tooltipRowEl, this.tooltipBadgeEl);
     this.rootEl.append(this.tooltipEl, this.trackEl);
     this.container.appendChild(this.rootEl);
 
@@ -204,17 +218,77 @@ export class HybridTimeline {
   }
 
   private applyPlayheadRatio(ratio: number): void {
-    const pct = `${clamp01(ratio) * 100}%`;
-    this.playedEl.style.width = pct;
-    this.thumbEl.style.left = pct;
-    this.rootEl.setAttribute('aria-valuenow', String(Math.round(clamp01(ratio) * 100)));
+    const clamped = clamp01(ratio);
+    const pct = `${clamped * 100}%`;
+    const val = String(Math.round(clamped * 100));
+    if (pct !== this.lastPlayheadPct) {
+      this.lastPlayheadPct = pct;
+      this.playedEl.style.width = pct;
+      this.thumbEl.style.left = pct;
+    }
+    if (val !== this.lastPlayheadVal) {
+      this.lastPlayheadVal = val;
+      this.rootEl.setAttribute('aria-valuenow', val);
+    }
+  }
+
+  /**
+   * Registers an optional resolver that provides thumbnail preview frames while hovering.
+   */
+  public setPreviewResolver(
+    resolver:
+      | ((hoverEpochMs: number, state: TimelineState) => TimelinePreviewFrame | null)
+      | null
+  ): void {
+    this.previewResolver = resolver;
+    if (!resolver) {
+      this.tooltipPreviewEl.classList.remove('btp-visible');
+      this.tooltipPreviewEl.style.backgroundImage = '';
+    }
+  }
+
+  /**
+   * Re-renders the hover thumbnail preview if the tooltip is currently visible.
+   */
+  public refreshHoverPreview(): void {
+    if (
+      this.destroyed ||
+      this.lastHoverRatio === null ||
+      !this.tooltipEl.classList.contains('btp-visible')
+    ) {
+      return;
+    }
+    this.updateTooltipPreview(ratioToEpochMs(this.lastHoverRatio, this.state));
+  }
+
+  private updateTooltipPreview(hoverEpochMs: number): void {
+    const frame = this.previewResolver?.(hoverEpochMs, this.state) ?? null;
+    if (!frame) {
+      this.tooltipPreviewEl.classList.remove('btp-visible');
+      this.tooltipPreviewEl.style.backgroundImage = '';
+      return;
+    }
+
+    this.tooltipPreviewEl.style.backgroundImage = `url("${frame.url.replace(/"/g, '\\"')}")`;
+    if (frame.kind === 'image') {
+      this.tooltipPreviewEl.style.backgroundSize = 'cover';
+      this.tooltipPreviewEl.style.backgroundPosition = 'center';
+    } else {
+      const xPct = frame.cols > 1 ? (frame.col / (frame.cols - 1)) * 100 : 0;
+      const yPct = frame.rows > 1 ? (frame.row / (frame.rows - 1)) * 100 : 0;
+      this.tooltipPreviewEl.style.backgroundSize = `${frame.cols * 100}% ${frame.rows * 100}%`;
+      this.tooltipPreviewEl.style.backgroundPosition = `${xPct}% ${yPct}%`;
+    }
+    this.tooltipPreviewEl.classList.add('btp-visible');
   }
 
   private updateTooltipAtRatio(ratio: number): void {
     const clamped = clamp01(ratio);
+    this.lastHoverRatio = clamped;
     const hoverEpochMs = ratioToEpochMs(clamped, this.state);
     const originEpochMs = this.state.vodStartEpochMs ?? this.state.timelineStartEpochMs;
     const elapsedSeconds = Math.max(0, (hoverEpochMs - originEpochMs) / 1000);
+    this.updateTooltipPreview(hoverEpochMs);
 
     if (this.state.isStandaloneVod) {
       const totalSeconds = Math.max(0, (this.state.liveEdgeEpochMs - originEpochMs) / 1000);
@@ -340,6 +414,7 @@ export class HybridTimeline {
     if (this.isDragging) {
       return;
     }
+    this.lastHoverRatio = null;
     this.tooltipEl.classList.remove('btp-visible');
   };
 
@@ -369,15 +444,33 @@ export class HybridTimeline {
     const geo = computeTimelineGeometry(this.state);
 
     if (this.state.isStandaloneVod) {
-      this.localDvrEl.style.display = 'none';
-      this.localDvrEl.style.left = '0%';
-      this.localDvrEl.style.width = '0%';
+      if (this.lastBufDisplay !== 'none') {
+        this.lastBufDisplay = 'none';
+        this.localDvrEl.style.display = 'none';
+      }
+      if (this.lastBufLeft !== '0%') {
+        this.lastBufLeft = '0%';
+        this.localDvrEl.style.left = '0%';
+      }
+      if (this.lastBufWidth !== '0%') {
+        this.lastBufWidth = '0%';
+        this.localDvrEl.style.width = '0%';
+      }
     } else {
-      this.localDvrEl.style.display = '';
-      const bufStartPct = geo.localBufferStartRatio * 100;
-      const bufWidthPct = Math.max(0, (geo.localBufferEndRatio - geo.localBufferStartRatio) * 100);
-      this.localDvrEl.style.left = `${bufStartPct}%`;
-      this.localDvrEl.style.width = `${bufWidthPct}%`;
+      if (this.lastBufDisplay !== '') {
+        this.lastBufDisplay = '';
+        this.localDvrEl.style.display = '';
+      }
+      const bufStartPct = `${geo.localBufferStartRatio * 100}%`;
+      const bufWidthPct = `${Math.max(0, (geo.localBufferEndRatio - geo.localBufferStartRatio) * 100)}%`;
+      if (this.lastBufLeft !== bufStartPct) {
+        this.lastBufLeft = bufStartPct;
+        this.localDvrEl.style.left = bufStartPct;
+      }
+      if (this.lastBufWidth !== bufWidthPct) {
+        this.lastBufWidth = bufWidthPct;
+        this.localDvrEl.style.width = bufWidthPct;
+      }
     }
 
     if (!this.isDragging) {
@@ -394,6 +487,7 @@ export class HybridTimeline {
     }
     this.destroyed = true;
     this.isDragging = false;
+    this.lastHoverRatio = null;
 
     this.rootEl.removeEventListener('pointerdown', this.handlePointerDown);
     this.rootEl.removeEventListener('pointermove', this.handleHoverMove);

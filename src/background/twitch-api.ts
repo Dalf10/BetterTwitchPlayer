@@ -31,6 +31,7 @@ export interface GqlVideoNode {
   status: string;
   createdAt: string;
   lengthSeconds: number;
+  seekPreviewsURL?: string | null;
 }
 
 export interface ChannelBroadcastAndVodResult {
@@ -88,6 +89,7 @@ interface VodInfoQueryData {
     id: string;
     title: string | null;
     lengthSeconds: number | null;
+    seekPreviewsURL?: string | null;
     owner: {
       id?: string | null;
       login: string;
@@ -138,6 +140,7 @@ const CHANNEL_BROADCAST_AND_VOD_QUERY = `
             status
             createdAt
             lengthSeconds
+            seekPreviewsURL
           }
         }
       }
@@ -175,6 +178,7 @@ const VOD_INFO_QUERY = `
       id
       title
       lengthSeconds
+      seekPreviewsURL
       owner {
         id
         login
@@ -553,6 +557,7 @@ export async function fetchFullLiveStreamInfo(
     vodStartedAtMs,
     vodMasterPlaylistUrl,
     vodMasterPlaylistText,
+    vodSeekPreviewsUrl: matchingLiveVod?.seekPreviewsURL ?? null,
   };
 
   if (vodError !== undefined) {
@@ -599,6 +604,7 @@ export async function fetchFullVodStreamInfo(
       Number.isFinite(video.lengthSeconds)
         ? Math.max(0, video.lengthSeconds)
         : 0,
+    seekPreviewsURL: video.seekPreviewsURL ?? null,
     vodMasterPlaylistUrl: playlist.url,
     vodMasterPlaylistText: playlist.text,
   };

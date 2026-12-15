@@ -729,6 +729,21 @@ export const PLAYER_STYLES = `
   display: flex;
 }
 
+.btp-tooltip-preview {
+  width: 160px;
+  height: 90px;
+  border-radius: 5px;
+  overflow: hidden;
+  background-color: #000;
+  background-repeat: no-repeat;
+  margin-bottom: 5px;
+  display: none;
+}
+
+.btp-tooltip-preview.btp-visible {
+  display: block;
+}
+
 .btp-tooltip-row {
   display: flex;
   align-items: center;

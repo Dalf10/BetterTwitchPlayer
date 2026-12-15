@@ -61,12 +61,24 @@ export interface VodChatComment {
   fragments: ChatFragment[];
 }
 
+export type TimelinePreviewFrame =
+  | { kind: 'image'; url: string }
+  | {
+      kind: 'sprite';
+      url: string;
+      cols: number;
+      rows: number;
+      col: number;
+      row: number;
+    };
+
 export interface VodStreamInfo {
   vodId: string;
   title: string;
   channel: string;
   channelUserId?: string | null;
   lengthSeconds: number;
+  seekPreviewsURL?: string | null;
   vodMasterPlaylistUrl: string;
   vodMasterPlaylistText: string;
 }
@@ -111,6 +123,7 @@ export interface LiveStreamInfo {
   vodStartedAtMs: number | null;
   vodMasterPlaylistUrl: string | null;
   vodMasterPlaylistText: string | null;
+  vodSeekPreviewsUrl?: string | null;
   vodError?: string;
 }
 

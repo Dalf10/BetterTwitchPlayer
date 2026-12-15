@@ -20,6 +20,7 @@ const mockHlsInstances: Array<{
   config: Record<string, unknown>;
   loadedSource: string | null;
   destroyed: boolean;
+  emitEvent: (event: string, data: unknown) => void;
 }> = [];
 
 let mockBaseLoadImpl:
@@ -72,6 +73,14 @@ vi.mock('hls.js', () => {
       MEDIA_ERROR: 'mediaError',
       NETWORK_ERROR: 'networkError',
     };
+    static ErrorDetails = {
+      FRAG_PARSING_ERROR: 'fragParsingError',
+      BUFFER_ADD_CODEC_ERROR: 'bufferAddCodecError',
+      MANIFEST_INCOMPATIBLE_CODECS_ERROR: 'manifestIncompatibleCodecsError',
+      FRAG_LOAD_ERROR: 'fragLoadError',
+      LEVEL_LOAD_ERROR: 'levelLoadError',
+      LEVEL_PARSING_ERROR: 'levelParsingError',
+    };
 
     config: Record<string, unknown>;
     levels: unknown[] = [];
@@ -84,13 +93,23 @@ vi.mock('hls.js', () => {
     mainForwardBufferInfo: { len: number } | null = null;
     loadedSource: string | null = null;
     destroyed = false;
+    private eventHandlers = new Map<string, Array<(event: string, data: unknown) => void>>();
 
     constructor(config: Record<string, unknown>) {
       this.config = config;
       mockHlsInstances.push(this);
     }
 
-    on(): void {}
+    on(event: string, handler: (event: string, data: unknown) => void): void {
+      const list = this.eventHandlers.get(event) ?? [];
+      list.push(handler);
+      this.eventHandlers.set(event, list);
+    }
+    emitEvent(event: string, data: unknown): void {
+      for (const handler of this.eventHandlers.get(event) ?? []) {
+        handler(event, data);
+      }
+    }
     attachMedia(): void {}
     loadSource(url: string): void {
       this.loadedSource = url;
@@ -744,6 +763,186 @@ describe('HlsDvrEngine standalone VOD & adSwap stats', () => {
 
     mockBaseLoadImpl = null;
     vi.unstubAllGlobals();
+    engine.destroy();
+  });
+
+  it('recovers cleanly from fatal HLS errors during active ad-swap and sanitizes raw M3U8 error dumps', async () => {
+    mockHlsInstances.length = 0;
+    const sendMessageMock = vi.fn((req, cb) => {
+      if (req.type === 'FETCH_BACKUP_LIVE_PLAYLIST') {
+        cb({
+          ok: true,
+          data: {
+            playerType: 'popout',
+            masterUrl: 'https://usher.ttvnw.net/api/channel/hls/streamer.m3u8?player_type=popout',
+            variantUrl: 'https://backup.example.com/popout/1080p.m3u8',
+            variantText: '#EXTM3U\n#EXTINF:2.0,\nhttps://backup.example.com/popout/seg-1.ts',
+          },
+        });
+      }
+    });
+    vi.stubGlobal('chrome', {
+      runtime: {
+        sendMessage: sendMessageMock,
+        lastError: undefined,
+      },
+    });
+
+    const video = createMockVideo();
+    const engine = new HlsDvrEngine(video, { ...DEFAULT_SETTINGS, adSwapEnabled: true });
+    const errors: unknown[] = [];
+    const adSwapEvents: boolean[] = [];
+    engine.on('error', (err) => errors.push(err));
+    engine.on('adSwap', (active) => adSwapEvents.push(Boolean(active)));
+
+    engine.load({
+      channel: 'streamer',
+      isLive: true,
+      title: 'Live',
+      broadcastId: 'b1',
+      streamStartedAtMs: Date.now() - 60_000,
+      liveMasterPlaylistUrl: 'https://usher.ttvnw.net/api/channel/hls/streamer.m3u8',
+      liveMasterPlaylistText: '#EXTM3U',
+      vodAvailable: false,
+      vodId: null,
+      vodStartedAtMs: null,
+      vodMasterPlaylistUrl: null,
+      vodMasterPlaylistText: null,
+    });
+
+    type MockLoaderCtor = {
+      new (cfg: unknown): {
+        load: (
+          ctx: Record<string, unknown>,
+          cfg: unknown,
+          cb: { onSuccess: (res: { url: string; data: unknown }, stats: unknown, ctx: Record<string, unknown>, details: unknown) => void }
+        ) => void;
+      };
+    };
+    const PlaylistLoaderClass = mockHlsInstances[0].config.pLoader as MockLoaderCtor;
+    const playlistLoader = new PlaylistLoaderClass(mockHlsInstances[0].config);
+
+    const adPlaylist = '#EXTM3U\n#EXT-X-DATERANGE:ID="ad",CLASS="twitch-stitched-ad"\n#EXTINF:2.0,\nhttps://cdn.example.com/stitched-ad/seg1.ts';
+    mockBaseLoadImpl = (ctx, _cfg, cb) => {
+      cb.onSuccess({ url: String(ctx.url), data: adPlaylist }, {}, ctx, null);
+    };
+
+    await new Promise<void>((resolve) => {
+      playlistLoader.load(
+        { type: 'level', url: 'https://primary.example.com/1080p.m3u8' },
+        {},
+        { onSuccess: () => resolve() }
+      );
+    });
+
+    expect(engine.getStats().adSwapActive).toBe(true);
+    expect(mockHlsInstances).toHaveLength(1);
+
+    // Fatal HLS error during ad-swap must restart session and reset adSwapActive without emitting error
+    mockHlsInstances[0].emitEvent('hlsError', {
+      fatal: true,
+      type: 'networkError',
+      details: 'levelParsingError',
+      reason: 'Playlist starting @390 #EXTM3U #EXT-X-VERSION:6',
+    });
+
+    expect(errors).toEqual([]);
+    expect(engine.getStats().adSwapActive).toBe(false);
+    expect(adSwapEvents).toEqual([true, false]);
+    expect(mockHlsInstances).toHaveLength(2);
+
+    // Non-ad fatal error with raw M3U8 text must sanitize message down to details after retries exhaust
+    for (let i = 0; i < 7; i++) {
+      mockHlsInstances[mockHlsInstances.length - 1].emitEvent('hlsError', {
+        fatal: true,
+        type: 'networkError',
+        details: 'levelParsingError',
+        reason: 'Playlist starting @390 #EXTM3U #EXT-X-VERSION:6 #EXTINF:2.000',
+      });
+    }
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toEqual({
+      message: 'levelParsingError',
+      type: 'networkError',
+      details: 'levelParsingError',
+    });
+
+    mockBaseLoadImpl = null;
+    vi.unstubAllGlobals();
+    engine.destroy();
+  });
+
+  it('passes live prefetch playlists untouched in ultra-low mode and restarts cleanly on levelParsingError without dropping quality', async () => {
+    mockHlsInstances.length = 0;
+    const video = createMockVideo();
+    const engine = new HlsDvrEngine(video, {
+      ...DEFAULT_SETTINGS,
+      bufferProfile: 'ultra-low',
+    });
+    const errors: unknown[] = [];
+    engine.on('error', (err) => errors.push(err));
+
+    engine.load({
+      channel: 'streamer',
+      isLive: true,
+      title: 'Live',
+      broadcastId: 'b1',
+      streamStartedAtMs: Date.now() - 60_000,
+      liveMasterPlaylistUrl: 'https://usher.ttvnw.net/api/channel/hls/streamer.m3u8',
+      liveMasterPlaylistText: '#EXTM3U',
+      vodAvailable: false,
+      vodId: null,
+      vodStartedAtMs: null,
+      vodMasterPlaylistUrl: null,
+      vodMasterPlaylistText: null,
+    });
+
+    type MockLoaderCtor = {
+      new (cfg: unknown): {
+        load: (
+          ctx: Record<string, unknown>,
+          cfg: unknown,
+          cb: { onSuccess: (res: { url: string; data: unknown }, stats: unknown, ctx: Record<string, unknown>, details: unknown) => void }
+        ) => void;
+      };
+    };
+
+    const prefetchPlaylist = [
+      '#EXTM3U',
+      '#EXTINF:2.000,',
+      'https://cdn.example.com/seg-100.ts',
+      '#EXT-X-TWITCH-PREFETCH:https://cdn.example.com/seg-101.ts',
+    ].join('\n');
+
+    mockBaseLoadImpl = (ctx, _cfg, cb) => {
+      cb.onSuccess({ url: String(ctx.url), data: prefetchPlaylist }, {}, ctx, null);
+    };
+
+    // Live playlists with EXT-X-TWITCH-PREFETCH are never mutated in ultra-low mode
+    const loader1 = new (mockHlsInstances[0].config.pLoader as MockLoaderCtor)(
+      mockHlsInstances[0].config
+    );
+    const res1 = await new Promise<{ url: string; data: unknown }>((resolve) => {
+      loader1.load(
+        { type: 'level', url: 'https://primary.example.com/1080p.m3u8' },
+        {},
+        { onSuccess: (res) => resolve(res) }
+      );
+    });
+    expect(res1.data).toBe(prefetchPlaylist);
+
+    // Trigger fatal levelParsingError in ultra-low mode -> restarts session cleanly without emitting error
+    mockHlsInstances[0].emitEvent('hlsError', {
+      fatal: true,
+      type: 'networkError',
+      details: 'levelParsingError',
+      reason: 'levelParsingError',
+    });
+
+    expect(errors).toEqual([]);
+    expect(mockHlsInstances).toHaveLength(2);
+
+    mockBaseLoadImpl = null;
     engine.destroy();
   });
 });

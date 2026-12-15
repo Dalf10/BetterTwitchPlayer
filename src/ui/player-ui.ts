@@ -14,6 +14,7 @@ import type {
   PlayerSettings,
   PlayerStats,
   QualityLevel,
+  TimelinePreviewFrame,
   TimelineState,
 } from '../shared/types';
 import { ChatOverlay } from './chat-overlay';
@@ -1292,6 +1293,30 @@ export class PlayerUI {
       return;
     }
     this.chatOverlay.clear();
+  }
+
+  /**
+   * Registers a resolver for hover thumbnail previews on the timeline scrubber.
+   */
+  public setTimelinePreviewResolver(
+    resolver:
+      | ((hoverEpochMs: number, state: TimelineState) => TimelinePreviewFrame | null)
+      | null
+  ): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.timeline.setPreviewResolver(resolver);
+  }
+
+  /**
+   * Refreshes the active hover preview on the timeline scrubber (e.g. after async frame capture).
+   */
+  public refreshTimelinePreview(): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.timeline.refreshHoverPreview();
   }
 
   /**
