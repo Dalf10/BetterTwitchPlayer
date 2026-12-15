@@ -885,6 +885,46 @@ describe('PlayerUI chat overlay hotkey (C)', () => {
     ui.destroy();
     host.remove();
   });
+
+  it('steps playback speed up with . and down with , within bounds', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const onSpeedChange = vi.fn();
+    const ui = new PlayerUI(
+      host,
+      makePlayerCallbacks({ onSpeedChange }),
+      makeSettings()
+    );
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '.', bubbles: true, cancelable: true }));
+    expect(onSpeedChange).toHaveBeenLastCalledWith(1.25);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '.', bubbles: true, cancelable: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '.', bubbles: true, cancelable: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '.', bubbles: true, cancelable: true }));
+    expect(onSpeedChange).toHaveBeenLastCalledWith(2);
+    expect(onSpeedChange).toHaveBeenCalledTimes(3);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', bubbles: true, cancelable: true }));
+    expect(onSpeedChange).toHaveBeenLastCalledWith(1.5);
+
+    for (let i = 0; i < 6; i++) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', bubbles: true, cancelable: true }));
+    }
+    expect(onSpeedChange).toHaveBeenLastCalledWith(0.5);
+
+    // Ignored inside inputs
+    const callsBeforeInput = onSpeedChange.mock.calls.length;
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    input.focus();
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: '.', bubbles: true, cancelable: true }));
+    expect(onSpeedChange).toHaveBeenCalledTimes(callsBeforeInput);
+    input.remove();
+
+    ui.destroy();
+    host.remove();
+  });
 });
 
 describe('ChatOverlay mouse resize in all positions and viewport bounds', () => {

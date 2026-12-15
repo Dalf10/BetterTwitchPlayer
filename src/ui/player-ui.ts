@@ -475,7 +475,7 @@ export class PlayerUI {
     this.speedBtn = document.createElement('button');
     this.speedBtn.type = 'button';
     this.speedBtn.className = 'btp-text-btn';
-    this.speedBtn.title = 'Velocità';
+    this.speedBtn.title = 'Velocità (, / .)';
     this.speedBtn.setAttribute('aria-label', 'Velocità');
     this.speedBtnLabel = document.createElement('span');
     this.speedBtnLabel.textContent = '1x';
@@ -820,8 +820,46 @@ export class PlayerUI {
       e.stopImmediatePropagation();
       this.toggleChatOverlay();
       this.handleUserActivity();
+    } else if (key === '.') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      this.stepPlaybackSpeed(1);
+      this.handleUserActivity();
+    } else if (key === ',') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      this.stepPlaybackSpeed(-1);
+      this.handleUserActivity();
     }
   };
+
+  private stepPlaybackSpeed(direction: 1 | -1): void {
+    let nextRate: number = this.currentRate;
+    if (direction > 0) {
+      const found = PLAYBACK_SPEEDS.find((rate) => rate > this.currentRate + 0.001);
+      nextRate = found ?? PLAYBACK_SPEEDS[PLAYBACK_SPEEDS.length - 1];
+    } else {
+      let found: number | undefined;
+      for (let i = PLAYBACK_SPEEDS.length - 1; i >= 0; i--) {
+        if (PLAYBACK_SPEEDS[i] < this.currentRate - 0.001) {
+          found = PLAYBACK_SPEEDS[i];
+          break;
+        }
+      }
+      nextRate = found ?? PLAYBACK_SPEEDS[0];
+    }
+
+    if (Math.abs(nextRate - this.currentRate) < 0.001) {
+      return;
+    }
+
+    this.currentRate = nextRate;
+    this.speedBtnLabel.textContent = `${nextRate}x`;
+    this.renderSpeedMenu();
+    this.callbacks.onSpeedChange(nextRate);
+  }
 
   private toggleChatOverlay(): void {
     if (this.settings.chatOverlayStyle !== 'off') {
