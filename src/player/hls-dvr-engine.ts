@@ -288,6 +288,77 @@ export function resolveSeekTarget(params: ResolveSeekTargetParams): SeekTargetRe
   };
 }
 
+export interface PausedLiveResumeParams {
+  pausedEpochMs: number;
+  liveEdgeEpochMs: number;
+  localBufferStartEpochMs: number | null;
+  localBufferEndEpochMs: number | null;
+  vodStartEpochMs: number | null;
+  vodAvailable: boolean;
+  enableVodRewind: boolean;
+  hasRingSegments: boolean;
+}
+
+/**
+ * Pure decision helper for resuming a paused live stream from the exact pause
+ * timestamp without jumping forward to the live edge, as long as the local DVR
+ * ring buffer or live-to-VOD archive still covers that timestamp.
+ */
+export function resolvePausedLiveResume(
+  params: PausedLiveResumeParams
+): SeekTargetResolution {
+  const {
+    pausedEpochMs,
+    liveEdgeEpochMs,
+    localBufferStartEpochMs,
+    localBufferEndEpochMs,
+    vodStartEpochMs,
+    vodAvailable,
+    enableVodRewind,
+    hasRingSegments,
+  } = params;
+
+  if (
+    hasRingSegments &&
+    localBufferStartEpochMs !== null &&
+    localBufferEndEpochMs !== null &&
+    pausedEpochMs >= localBufferStartEpochMs
+  ) {
+    return {
+      targetMode: 'local-dvr',
+      clampedEpochMs: Math.min(pausedEpochMs, localBufferEndEpochMs),
+      vodOffsetSeconds: null,
+    };
+  }
+
+  if (
+    vodAvailable &&
+    enableVodRewind &&
+    vodStartEpochMs !== null &&
+    pausedEpochMs >= vodStartEpochMs
+  ) {
+    return {
+      targetMode: 'vod-dvr',
+      clampedEpochMs: pausedEpochMs,
+      vodOffsetSeconds: Math.max(0, (pausedEpochMs - vodStartEpochMs) / 1000),
+    };
+  }
+
+  if (hasRingSegments && localBufferStartEpochMs !== null) {
+    return {
+      targetMode: 'local-dvr',
+      clampedEpochMs: localBufferStartEpochMs,
+      vodOffsetSeconds: null,
+    };
+  }
+
+  return {
+    targetMode: 'live',
+    clampedEpochMs: liveEdgeEpochMs,
+    vodOffsetSeconds: null,
+  };
+}
+
 export interface LivePlaybackRateCheckParams {
   mode: PlaybackMode;
   isStandaloneVod: boolean;
@@ -550,13 +621,20 @@ export class HlsDvrEngine {
   private levelParsingRecoveryCount = 0;
   private highForwardBufferTicks = 0;
   private lastUltraLowSnapAtMs = 0;
+  private pausedLiveEpochMs: number | null = null;
+  private pausedDvrEpochMs: number | null = null;
   private readonly failedLevelIndices = new Set<number>();
   private readonly cleanRestartAttemptedLevels = new Set<number>();
   private destroyed = false;
 
   private readonly listeners = new Map<EngineEvent, Set<EngineEventHandler>>();
-  private readonly onVideoPlay = () => this.emitTimeline();
-  private readonly onVideoPause = () => this.emitTimeline();
+  private readonly onVideoPlay = () => {
+    if (this.resumeFromPause()) {
+      return;
+    }
+    this.emitTimeline();
+  };
+  private readonly onVideoPause = () => this.handleVideoPause();
   private readonly onVideoTimeUpdate = () => {
     this.checkLiveEdgePlaybackRate();
     this.emitTimeline();
@@ -648,6 +726,8 @@ export class HlsDvrEngine {
     this.levelParsingRecoveryCount = 0;
     this.highForwardBufferTicks = 0;
     this.lastUltraLowSnapAtMs = 0;
+    this.pausedLiveEpochMs = null;
+    this.pausedDvrEpochMs = null;
     this.failedLevelIndices.clear();
     this.cleanRestartAttemptedLevels.clear();
 
@@ -694,6 +774,8 @@ export class HlsDvrEngine {
     this.levelParsingRecoveryCount = 0;
     this.highForwardBufferTicks = 0;
     this.lastUltraLowSnapAtMs = 0;
+    this.pausedLiveEpochMs = null;
+    this.pausedDvrEpochMs = null;
     this.failedLevelIndices.clear();
     this.cleanRestartAttemptedLevels.clear();
     this.userPlaybackRate = 1;
@@ -717,6 +799,9 @@ export class HlsDvrEngine {
     }
 
     this.stopBackgroundPoller();
+    const wasPausedLive = this.pausedLiveEpochMs !== null;
+    this.pausedLiveEpochMs = null;
+    this.pausedDvrEpochMs = null;
     this.pendingTargetEpochMs = null;
     this.loadedVirtualSegments = [];
     this.networkRetryCount = 0;
@@ -726,7 +811,12 @@ export class HlsDvrEngine {
 
     if (this.mode === 'live' && this.hls) {
       const syncPos = this.hls.liveSyncPosition;
-      if (typeof syncPos === 'number' && Number.isFinite(syncPos) && syncPos >= 0) {
+      if (
+        !wasPausedLive &&
+        typeof syncPos === 'number' &&
+        Number.isFinite(syncPos) &&
+        syncPos >= 0
+      ) {
         this.video.currentTime = syncPos;
         if (!this.isTimeBuffered(syncPos)) {
           this.hls.startLoad(-1);
@@ -768,6 +858,9 @@ export class HlsDvrEngine {
     if (!this.streamInfo) {
       return;
     }
+
+    this.pausedLiveEpochMs = null;
+    this.pausedDvrEpochMs = null;
 
     const timeRange = this.ringBuffer.getTimeRange();
     const resolution = resolveSeekTarget({
@@ -821,6 +914,9 @@ export class HlsDvrEngine {
       return;
     }
     if (this.video.paused) {
+      if (this.resumeFromPause()) {
+        return;
+      }
       this.video.play().catch(() => {});
     } else {
       this.video.pause();
@@ -898,6 +994,8 @@ export class HlsDvrEngine {
 
     const syncPos = this.hls.liveSyncPosition;
     if (
+      !this.video.paused &&
+      this.pausedLiveEpochMs === null &&
       typeof syncPos === 'number' &&
       Number.isFinite(syncPos) &&
       syncPos >= 0 &&
@@ -1240,6 +1338,8 @@ export class HlsDvrEngine {
     this.destroyed = true;
 
     this.stopBackgroundPoller();
+    this.pausedLiveEpochMs = null;
+    this.pausedDvrEpochMs = null;
     if (this.timelineTimer !== null) {
       clearInterval(this.timelineTimer);
       this.timelineTimer = null;
@@ -1921,7 +2021,11 @@ export class HlsDvrEngine {
   }
 
   private shouldContinuePolling(): boolean {
-    return !this.destroyed && !this.isStandaloneVod && this.mode !== 'live';
+    return (
+      !this.destroyed &&
+      !this.isStandaloneVod &&
+      (this.mode !== 'live' || this.pausedLiveEpochMs !== null)
+    );
   }
 
   private async pollLivePlaylist(): Promise<void> {
@@ -2274,6 +2378,20 @@ export class HlsDvrEngine {
     }
 
     if (this.mode === 'live') {
+      if (this.pausedLiveEpochMs !== null) {
+        const range = this.ringBuffer.getTimeRange();
+        const localStart = range?.startMs ?? this.liveEdgeEpochMs;
+        const minStart =
+          this.streamInfo?.vodAvailable &&
+          this.settings.enableVodRewind &&
+          vodStartEpochMs !== null
+            ? Math.min(vodStartEpochMs, localStart)
+            : localStart;
+        return Math.max(
+          minStart,
+          Math.min(this.liveEdgeEpochMs, this.pausedLiveEpochMs)
+        );
+      }
       const playingDate = this.hls?.playingDate;
       if (playingDate instanceof Date && Number.isFinite(playingDate.getTime())) {
         return playingDate.getTime();
@@ -2436,6 +2554,118 @@ export class HlsDvrEngine {
     if (!this.destroyed && (this.streamInfo || this.isStandaloneVod)) {
       this.emit('timeline', this.getTimelineState());
     }
+  }
+
+  private handleVideoPause(): void {
+    if (this.destroyed || this.isStandaloneVod || !this.streamInfo) {
+      this.emitTimeline();
+      return;
+    }
+
+    const range = this.ringBuffer.getTimeRange();
+    const localEnd = range?.endMs ?? this.liveEdgeEpochMs;
+    const vodStart =
+      this.streamInfo.vodAvailable && this.streamInfo.vodStartedAtMs !== null
+        ? this.streamInfo.vodStartedAtMs
+        : null;
+
+    if (
+      this.mode === 'live' &&
+      this.hls &&
+      this.liveEdgeEpochMs > 0 &&
+      this.pausedLiveEpochMs === null
+    ) {
+      this.pausedLiveEpochMs = this.computeCurrentEpochMs(localEnd, vodStart);
+      // Freeze hls.js live loader so synchronizeToLiveEdge cannot advance currentTime while paused.
+      this.hls.stopLoad();
+      // Keep capturing incoming live segments into the DVR ring buffer while paused.
+      this.startBackgroundPoller();
+    } else if (this.mode === 'local-dvr' && this.pausedDvrEpochMs === null) {
+      this.pausedDvrEpochMs = this.computeCurrentEpochMs(localEnd, vodStart);
+    }
+
+    this.emitTimeline();
+  }
+
+  private resumeFromPause(): boolean {
+    if (this.destroyed || this.isStandaloneVod) {
+      this.pausedLiveEpochMs = null;
+      this.pausedDvrEpochMs = null;
+      return false;
+    }
+
+    if (this.pausedLiveEpochMs !== null) {
+      const pausedEpochMs = this.pausedLiveEpochMs;
+      this.pausedLiveEpochMs = null;
+
+      if (!this.streamInfo) {
+        return false;
+      }
+
+      const range = this.ringBuffer.getTimeRange();
+      const resolution = resolvePausedLiveResume({
+        pausedEpochMs,
+        liveEdgeEpochMs: this.liveEdgeEpochMs,
+        localBufferStartEpochMs: range?.startMs ?? null,
+        localBufferEndEpochMs: range?.endMs ?? null,
+        vodStartEpochMs: this.streamInfo.vodStartedAtMs,
+        vodAvailable: this.streamInfo.vodAvailable,
+        enableVodRewind: this.settings.enableVodRewind,
+        hasRingSegments: this.ringBuffer.getAll().length > 0,
+      });
+
+      if (resolution.targetMode === 'local-dvr') {
+        this.seekToLocalDvr(resolution.clampedEpochMs);
+        return true;
+      }
+
+      if (
+        resolution.targetMode === 'vod-dvr' &&
+        this.streamInfo.vodMasterPlaylistUrl
+      ) {
+        this.seekToVodDvr(
+          resolution.clampedEpochMs,
+          resolution.vodOffsetSeconds ?? 0,
+          this.streamInfo.vodMasterPlaylistUrl
+        );
+        return true;
+      }
+
+      this.stopBackgroundPoller();
+      this.hls?.startLoad(-1);
+      this.video.play().catch(() => {});
+      this.emitTimeline();
+      return true;
+    }
+
+    if (this.pausedDvrEpochMs !== null) {
+      const pausedEpochMs = this.pausedDvrEpochMs;
+      this.pausedDvrEpochMs = null;
+
+      if (this.mode === 'local-dvr' && this.streamInfo) {
+        const range = this.ringBuffer.getTimeRange();
+        if (range && pausedEpochMs < range.startMs) {
+          if (
+            this.streamInfo.vodAvailable &&
+            this.settings.enableVodRewind &&
+            this.streamInfo.vodMasterPlaylistUrl &&
+            this.streamInfo.vodStartedAtMs !== null &&
+            pausedEpochMs >= this.streamInfo.vodStartedAtMs
+          ) {
+            this.seekToVodDvr(
+              pausedEpochMs,
+              Math.max(0, (pausedEpochMs - this.streamInfo.vodStartedAtMs) / 1000),
+              this.streamInfo.vodMasterPlaylistUrl
+            );
+            return true;
+          }
+          this.seekToLocalDvr(range.startMs);
+          return true;
+        }
+      }
+    }
+
+    return false;
   }
 
   private attachVideoListeners(): void {

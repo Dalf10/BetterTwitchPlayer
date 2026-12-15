@@ -17,6 +17,7 @@ import {
   getCodecFamily,
   HlsDvrEngine,
   pickFallbackQualityLevel,
+  resolvePausedLiveResume,
   resolveSeekTarget,
   resolveUltraLowLiveParams,
   shouldResetPlaybackRateAtLiveEdge,
@@ -698,5 +699,83 @@ describe('resolveSeekTarget', () => {
     ].join('\n');
 
     expect(normalizeTwitchTargetDuration(alreadyTight)).toBe(alreadyTight);
+  });
+
+  it('resumes paused live stream from exact pause point via local-dvr or vod-dvr without jumping to live', () => {
+    const liveEdge = 1_700_000_600_000;
+    const localStart = liveEdge - 300_000; // 5m ring buffer
+    const vodStart = liveEdge - 3_600_000; // 1h VOD
+
+    // Short pause (3s behind live edge): still stays in local-dvr at exact pause timestamp
+    expect(
+      resolvePausedLiveResume({
+        pausedEpochMs: liveEdge - 3_000,
+        liveEdgeEpochMs: liveEdge,
+        localBufferStartEpochMs: localStart,
+        localBufferEndEpochMs: liveEdge,
+        vodStartEpochMs: vodStart,
+        vodAvailable: true,
+        enableVodRewind: true,
+        hasRingSegments: true,
+      })
+    ).toEqual({
+      targetMode: 'local-dvr',
+      clampedEpochMs: liveEdge - 3_000,
+      vodOffsetSeconds: null,
+    });
+
+    // Long pause (10m behind live edge, past local buffer): falls back to vod-dvr at exact offset
+    expect(
+      resolvePausedLiveResume({
+        pausedEpochMs: liveEdge - 600_000,
+        liveEdgeEpochMs: liveEdge,
+        localBufferStartEpochMs: localStart,
+        localBufferEndEpochMs: liveEdge,
+        vodStartEpochMs: vodStart,
+        vodAvailable: true,
+        enableVodRewind: true,
+        hasRingSegments: true,
+      })
+    ).toEqual({
+      targetMode: 'vod-dvr',
+      clampedEpochMs: liveEdge - 600_000,
+      vodOffsetSeconds: 3000,
+    });
+
+    // Long pause without VOD: clamps to oldest segment still in local ring buffer
+    expect(
+      resolvePausedLiveResume({
+        pausedEpochMs: liveEdge - 600_000,
+        liveEdgeEpochMs: liveEdge,
+        localBufferStartEpochMs: localStart,
+        localBufferEndEpochMs: liveEdge,
+        vodStartEpochMs: null,
+        vodAvailable: false,
+        enableVodRewind: true,
+        hasRingSegments: true,
+      })
+    ).toEqual({
+      targetMode: 'local-dvr',
+      clampedEpochMs: localStart,
+      vodOffsetSeconds: null,
+    });
+
+    // No ring segments and no VOD: falls back to live
+    expect(
+      resolvePausedLiveResume({
+        pausedEpochMs: liveEdge - 3_000,
+        liveEdgeEpochMs: liveEdge,
+        localBufferStartEpochMs: null,
+        localBufferEndEpochMs: null,
+        vodStartEpochMs: null,
+        vodAvailable: false,
+        enableVodRewind: true,
+        hasRingSegments: false,
+      })
+    ).toEqual({
+      targetMode: 'live',
+      clampedEpochMs: liveEdge,
+      vodOffsetSeconds: null,
+    });
   });
 });
