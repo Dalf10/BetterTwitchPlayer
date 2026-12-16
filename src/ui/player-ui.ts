@@ -32,13 +32,15 @@ export interface PlayerUICallbacks {
   onQualityChange: (levelIndex: number) => void;
   onBufferProfileChange: (profile: BufferProfile) => void;
   onStatsToggle: (showStats: boolean) => void;
+  onPipToggle?: () => void;
   onSettingsPatch?: (partial: Partial<PlayerSettings>) => void;
   onTheaterToggle: () => void;
   onRestoreNative: () => void;
   onRetry: () => void;
 }
 
-type PopoverKind = 'speed' | 'quality' | 'profile' | 'chat';
+type PopoverKind = 'quality' | 'gear';
+type GearPanelView = 'main' | 'speed' | 'profile' | 'audio' | 'chat';
 
 const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 const BUFFER_PROFILE_ORDER: BufferProfile[] = ['ultra-low', 'balanced', 'smooth'];
@@ -55,13 +57,19 @@ const ICON_PATHS = {
   speed:
     'M20.38 8.57l-1.23 1.85a8 8 0 0 1-.22 7.58H5.07A8 8 0 0 1 15.58 6.85l1.85-1.23A10 10 0 0 0 3.35 19a2 2 0 0 0 1.72 1h13.85a2 2 0 0 0 1.74-1 10 10 0 0 0-.27-10.44zm-9.79 6.84a2 2 0 0 0 2.83 0l5.66-8.49-8.49 5.66a2 2 0 0 0 0 2.83z',
   quality:
+    'M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 1.99-.9 1.99-2L23 5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z',
+  gear:
     'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z',
   profile:
     'M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3zm-1 14l-3.5-3.5 1.41-1.41L11 13.17l4.59-4.59L17 10l-6 6z',
+  audio:
+    'M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z',
   chat:
     'M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z',
   stats:
     'M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM9 17H7v-7h2v7zm4 0h-2V7h2v10zm4 0h-2v-4h2v4z',
+  pip:
+    'M19 11h-8v6h8v-6zm4 8V4.98C23 3.88 22.1 3 21 3H3c-1.1 0-2 .88-2 1.98V19c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2zm-2 .02H3V4.97h18v14.05z',
   theater:
     'M19 6H5c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 10H5V8h14v8z',
   fullscreenEnter:
@@ -70,6 +78,8 @@ const ICON_PATHS = {
     'M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z',
   restoreNative:
     'M12 5V2L8 6l4 4V7c3.31 0 6 2.69 6 6 0 2.97-2.17 5.43-5 5.91v2.02c3.95-.49 7-3.85 7-7.93 0-4.42-3.58-8-8-8zm-6 8c0-1.65.67-3.15 1.76-4.24L6.34 7.34A7.963 7.963 0 0 0 4 13c0 4.08 3.05 7.44 7 7.93v-2.02c-2.83-.48-5-2.94-5-5.91z',
+  chevronRight: 'M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z',
+  chevronLeft: 'M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z',
 } as const;
 
 function createSvgIcon(pathData: string): SVGSVGElement {
@@ -124,8 +134,8 @@ function formatModeLabel(mode: PlaybackMode): string {
 }
 
 /**
- * Shadow DOM player UI controller with hybrid scrubber, Italian controls,
- * popover menus, stats overlay, error banner, and chat-safe keyboard shortcuts.
+ * Shadow DOM player UI controller with hybrid scrubber, clean essential bar,
+ * unified gear context menu, persistent PiP toggle, stats overlay, and keyboard shortcuts.
  */
 export class PlayerUI {
   private readonly hostElement: HTMLElement;
@@ -134,7 +144,9 @@ export class PlayerUI {
 
   private readonly rootEl: HTMLDivElement;
   private readonly videoEl: HTMLVideoElement;
+  private readonly videoSlotEl: HTMLSlotElement;
   private readonly clickSurfaceEl: HTMLDivElement;
+  private readonly pipBannerEl: HTMLDivElement;
   private readonly chatLayerEl: HTMLDivElement;
   private readonly chatOverlay: ChatOverlay;
   private readonly centerHudEl: HTMLDivElement;
@@ -153,36 +165,15 @@ export class PlayerUI {
   private readonly livePillText: HTMLSpanElement;
   private readonly timeDisplayEl: HTMLSpanElement;
 
-  private readonly speedBtn: HTMLButtonElement;
-  private readonly speedBtnLabel: HTMLSpanElement;
-  private readonly speedPopover: HTMLDivElement;
-
   private readonly qualityBtn: HTMLButtonElement;
   private readonly qualityBtnLabel: HTMLSpanElement;
   private readonly qualityPopover: HTMLDivElement;
 
-  private readonly profileBtn: HTMLButtonElement;
-  private readonly profilePopover: HTMLDivElement;
+  private readonly gearBtn: HTMLButtonElement;
+  private readonly gearPopover: HTMLDivElement;
+  private gearView: GearPanelView = 'main';
 
-  private readonly chatBtn: HTMLButtonElement;
-  private readonly chatPopover: HTMLDivElement;
-  private readonly chatControls: {
-    styleSelect: HTMLSelectElement;
-    positionSelect: HTMLSelectElement;
-    opacityRange: HTMLInputElement;
-    opacityValueEl: HTMLSpanElement;
-    fontSizeRange: HTMLInputElement;
-    fontSizeValueEl: HTMLSpanElement;
-    heightRange: HTMLInputElement;
-    heightValueEl: HTMLSpanElement;
-    maxMessagesRange: HTMLInputElement;
-    maxMessagesValueEl: HTMLSpanElement;
-    fadeRange: HTMLInputElement;
-    fadeValueEl: HTMLSpanElement;
-    fullscreenCheckbox: HTMLInputElement;
-  };
-
-  private readonly statsBtn: HTMLButtonElement;
+  private readonly pipBtn: HTMLButtonElement;
   private readonly theaterBtn: HTMLButtonElement;
   private readonly fullscreenBtn: HTMLButtonElement;
   private readonly fullscreenIcon: SVGSVGElement;
@@ -208,6 +199,7 @@ export class PlayerUI {
   private currentRate = 1;
   private isPaused = false;
   private isStandaloneVod = false;
+  private isPipActive = false;
   private hasError = false;
   private isHoveringControls = false;
   private openPopover: PopoverKind | null = null;
@@ -238,7 +230,7 @@ export class PlayerUI {
     this.rootEl.className = 'btp-root';
 
     // Video element in Light DOM (slotted into Shadow DOM) so browser enhancers
-    // like Opera GX RGX can detect and process the video element directly.
+    // like Opera GX RGX and PiP can detect and process the video element directly.
     this.videoEl = document.createElement('video');
     this.videoEl.className = 'btp-video';
     this.videoEl.setAttribute('slot', 'video');
@@ -257,12 +249,27 @@ export class PlayerUI {
     this.videoEl.style.display = 'block';
     this.hostElement.appendChild(this.videoEl);
 
-    const videoSlotEl = document.createElement('slot');
-    videoSlotEl.name = 'video';
-    videoSlotEl.className = 'btp-video-slot';
+    this.videoSlotEl = document.createElement('slot');
+    this.videoSlotEl.name = 'video';
+    this.videoSlotEl.className = 'btp-video-slot';
 
     this.clickSurfaceEl = document.createElement('div');
     this.clickSurfaceEl.className = 'btp-click-surface';
+
+    // PiP active placeholder banner shown inside main tab while video is popped out
+    this.pipBannerEl = document.createElement('div');
+    this.pipBannerEl.className = 'btp-pip-banner';
+    const pipBannerLabel = document.createElement('span');
+    pipBannerLabel.textContent = 'Riproduzione in corso in Picture-in-Picture';
+    const pipBannerBtn = document.createElement('button');
+    pipBannerBtn.type = 'button';
+    pipBannerBtn.className = 'btp-pip-banner-btn';
+    pipBannerBtn.textContent = 'Riporta qui';
+    pipBannerBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handlePipButtonClick();
+    });
+    this.pipBannerEl.append(pipBannerLabel, pipBannerBtn);
 
     this.chatLayerEl = document.createElement('div');
     this.chatLayerEl.className = 'btp-chat-layer';
@@ -372,7 +379,7 @@ export class PlayerUI {
     const controlsRow = document.createElement('div');
     controlsRow.className = 'btp-controls-row';
 
-    // Left controls
+    // Left controls (fundamental playback controls)
     const leftGroup = document.createElement('div');
     leftGroup.className = 'btp-controls-left';
 
@@ -465,29 +472,9 @@ export class PlayerUI {
       this.timeDisplayEl
     );
 
-    // Right controls
+    // Right controls (minimalist: Quality, Gear Settings, PiP, Theater, Fullscreen)
     const rightGroup = document.createElement('div');
     rightGroup.className = 'btp-controls-right';
-
-    // Speed menu
-    const speedAnchor = document.createElement('div');
-    speedAnchor.className = 'btp-menu-anchor';
-    this.speedBtn = document.createElement('button');
-    this.speedBtn.type = 'button';
-    this.speedBtn.className = 'btp-text-btn';
-    this.speedBtn.title = 'Velocità (, / .)';
-    this.speedBtn.setAttribute('aria-label', 'Velocità');
-    this.speedBtnLabel = document.createElement('span');
-    this.speedBtnLabel.textContent = '1x';
-    this.speedBtn.append(createSvgIcon(ICON_PATHS.speed), this.speedBtnLabel);
-    this.speedBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.togglePopover('speed');
-    });
-    this.speedPopover = document.createElement('div');
-    this.speedPopover.className = 'btp-popover';
-    this.renderSpeedMenu();
-    speedAnchor.append(this.speedBtn, this.speedPopover);
 
     // Quality menu
     const qualityAnchor = document.createElement('div');
@@ -499,7 +486,7 @@ export class PlayerUI {
     this.qualityBtn.setAttribute('aria-label', 'Qualità');
     this.qualityBtnLabel = document.createElement('span');
     this.qualityBtnLabel.className = 'btp-btn-label';
-    this.qualityBtnLabel.textContent = 'Qualità';
+    this.qualityBtnLabel.textContent = 'Auto';
     this.qualityBtn.append(createSvgIcon(ICON_PATHS.quality), this.qualityBtnLabel);
     this.qualityBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -510,65 +497,34 @@ export class PlayerUI {
     this.renderQualityMenu();
     qualityAnchor.append(this.qualityBtn, this.qualityPopover);
 
-    // Buffer profile menu
-    const profileAnchor = document.createElement('div');
-    profileAnchor.className = 'btp-menu-anchor';
-    this.profileBtn = document.createElement('button');
-    this.profileBtn.type = 'button';
-    this.profileBtn.className = 'btp-text-btn';
-    this.profileBtn.title = 'Profilo Anti-Lag';
-    this.profileBtn.setAttribute('aria-label', 'Profilo Anti-Lag');
-    const profileLabel = document.createElement('span');
-    profileLabel.className = 'btp-btn-label';
-    profileLabel.textContent = 'Profilo Anti-Lag';
-    this.profileBtn.append(createSvgIcon(ICON_PATHS.profile), profileLabel);
-    this.profileBtn.addEventListener('click', (e) => {
+    // Unified Gear context menu (Speed, Buffer Profile, Audio Boost/Compressor, Chat, Stats, Native Player)
+    const gearAnchor = document.createElement('div');
+    gearAnchor.className = 'btp-menu-anchor';
+    this.gearBtn = document.createElement('button');
+    this.gearBtn.type = 'button';
+    this.gearBtn.className = 'btp-icon-btn';
+    this.gearBtn.title = 'Impostazioni';
+    this.gearBtn.setAttribute('aria-label', 'Impostazioni');
+    this.gearBtn.appendChild(createSvgIcon(ICON_PATHS.gear));
+    this.gearBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      this.togglePopover('profile');
+      this.gearView = 'main';
+      this.renderGearPopover();
+      this.togglePopover('gear');
     });
-    this.profilePopover = document.createElement('div');
-    this.profilePopover.className = 'btp-popover';
-    this.renderProfileMenu();
-    profileAnchor.append(this.profileBtn, this.profilePopover);
+    this.gearPopover = document.createElement('div');
+    this.gearPopover.className = 'btp-popover btp-gear-popover';
+    this.renderGearPopover();
+    gearAnchor.append(this.gearBtn, this.gearPopover);
 
-    // Chat overlay menu
-    const chatAnchor = document.createElement('div');
-    chatAnchor.className = 'btp-menu-anchor';
-    this.chatBtn = document.createElement('button');
-    this.chatBtn.type = 'button';
-    this.chatBtn.className = 'btp-icon-btn';
-    this.chatBtn.title = 'Chat su schermo (C)';
-    this.chatBtn.setAttribute('aria-label', 'Chat su schermo');
-    this.chatBtn.appendChild(createSvgIcon(ICON_PATHS.chat));
-    this.chatBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.togglePopover('chat');
-    });
-    this.chatPopover = document.createElement('div');
-    this.chatPopover.className = 'btp-popover btp-chat-popover';
-    this.chatControls = this.renderChatPopover();
-    chatAnchor.append(this.chatBtn, this.chatPopover);
-
-    // Stats toggle
-    this.statsBtn = document.createElement('button');
-    this.statsBtn.type = 'button';
-    this.statsBtn.className = 'btp-icon-btn';
-    this.statsBtn.title = 'Statistiche (S)';
-    this.statsBtn.setAttribute('aria-label', 'Statistiche');
-    this.statsBtn.appendChild(createSvgIcon(ICON_PATHS.stats));
-    this.statsBtn.addEventListener('click', () => this.toggleStats());
-
-    // Restore native player
-    const restoreBtn = document.createElement('button');
-    restoreBtn.type = 'button';
-    restoreBtn.className = 'btp-text-btn';
-    restoreBtn.title = 'Player originale';
-    restoreBtn.setAttribute('aria-label', 'Player originale');
-    const restoreLabel = document.createElement('span');
-    restoreLabel.className = 'btp-btn-label';
-    restoreLabel.textContent = 'Player originale';
-    restoreBtn.append(createSvgIcon(ICON_PATHS.restoreNative), restoreLabel);
-    restoreBtn.addEventListener('click', () => this.callbacks.onRestoreNative());
+    // Persistent Picture-in-Picture toggle
+    this.pipBtn = document.createElement('button');
+    this.pipBtn.type = 'button';
+    this.pipBtn.className = 'btp-icon-btn';
+    this.pipBtn.title = 'Picture-in-Picture (P)';
+    this.pipBtn.setAttribute('aria-label', 'Picture-in-Picture');
+    this.pipBtn.appendChild(createSvgIcon(ICON_PATHS.pip));
+    this.pipBtn.addEventListener('click', () => this.handlePipButtonClick());
 
     // Theater toggle
     this.theaterBtn = document.createElement('button');
@@ -590,12 +546,9 @@ export class PlayerUI {
     this.fullscreenBtn.addEventListener('click', () => this.toggleFullscreen());
 
     rightGroup.append(
-      speedAnchor,
       qualityAnchor,
-      profileAnchor,
-      chatAnchor,
-      this.statsBtn,
-      restoreBtn,
+      gearAnchor,
+      this.pipBtn,
       this.theaterBtn,
       this.fullscreenBtn
     );
@@ -604,8 +557,9 @@ export class PlayerUI {
     this.controlsBarEl.append(timelineHost, controlsRow);
 
     this.rootEl.append(
-      videoSlotEl,
+      this.videoSlotEl,
       this.clickSurfaceEl,
+      this.pipBannerEl,
       this.chatLayerEl,
       this.centerHudEl,
       this.spinnerEl,
@@ -721,8 +675,21 @@ export class PlayerUI {
       this.fullscreenIcon,
       isFs ? ICON_PATHS.fullscreenExit : ICON_PATHS.fullscreenEnter
     );
-    this.chatOverlay.setFullscreen(isFs);
+    this.chatOverlay.setFullscreen(isFs || this.isPipActive);
   };
+
+  private handlePipButtonClick(): void {
+    if (this.callbacks.onPipToggle) {
+      this.callbacks.onPipToggle();
+      return;
+    }
+    // Fallback to standard video Picture-in-Picture API if no custom callback provided
+    if (typeof document !== 'undefined' && document.pictureInPictureElement) {
+      void document.exitPictureInPicture().catch(() => {});
+    } else if (typeof this.videoEl.requestPictureInPicture === 'function') {
+      void this.videoEl.requestPictureInPicture().catch(() => {});
+    }
+  }
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
     if (this.destroyed) {
@@ -808,6 +775,12 @@ export class PlayerUI {
       e.stopImmediatePropagation();
       this.callbacks.onTheaterToggle();
       this.handleUserActivity();
+    } else if (key === 'p' || key === 'P') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      this.handlePipButtonClick();
+      this.handleUserActivity();
     } else if (key === 's' || key === 'S') {
       e.preventDefault();
       e.stopPropagation();
@@ -856,8 +829,9 @@ export class PlayerUI {
     }
 
     this.currentRate = nextRate;
-    this.speedBtnLabel.textContent = `${nextRate}x`;
-    this.renderSpeedMenu();
+    if (this.openPopover === 'gear') {
+      this.renderGearPopover();
+    }
     this.callbacks.onSpeedChange(nextRate);
   }
 
@@ -876,6 +850,9 @@ export class PlayerUI {
     const next = !this.settings.showStats;
     this.settings.showStats = next;
     this.applyStatsVisibility();
+    if (this.openPopover === 'gear') {
+      this.renderGearPopover();
+    }
     this.callbacks.onStatsToggle(next);
   }
 
@@ -895,15 +872,11 @@ export class PlayerUI {
       return;
     }
     this.openPopover = kind;
-    this.speedPopover.classList.toggle('btp-open', kind === 'speed');
     this.qualityPopover.classList.toggle('btp-open', kind === 'quality');
-    this.profilePopover.classList.toggle('btp-open', kind === 'profile');
-    this.chatPopover.classList.toggle('btp-open', kind === 'chat');
+    this.gearPopover.classList.toggle('btp-open', kind === 'gear');
 
-    this.speedBtn.classList.toggle('btp-active', kind === 'speed');
     this.qualityBtn.classList.toggle('btp-active', kind === 'quality');
-    this.profileBtn.classList.toggle('btp-active', kind === 'profile');
-    this.chatBtn.classList.toggle('btp-active', kind === 'chat');
+    this.gearBtn.classList.toggle('btp-active', kind === 'gear');
 
     this.showControls();
     this.clearIdleTimer();
@@ -911,47 +884,12 @@ export class PlayerUI {
 
   private closePopovers(): void {
     this.openPopover = null;
-    this.speedPopover.classList.remove('btp-open');
+    this.gearView = 'main';
     this.qualityPopover.classList.remove('btp-open');
-    this.profilePopover.classList.remove('btp-open');
-    this.chatPopover.classList.remove('btp-open');
-    this.speedBtn.classList.remove('btp-active');
+    this.gearPopover.classList.remove('btp-open');
     this.qualityBtn.classList.remove('btp-active');
-    this.profileBtn.classList.remove('btp-active');
-    this.chatBtn.classList.remove('btp-active');
+    this.gearBtn.classList.remove('btp-active');
     this.resetIdleTimer();
-  }
-
-  private renderSpeedMenu(): void {
-    this.speedPopover.replaceChildren();
-    const title = document.createElement('div');
-    title.className = 'btp-popover-title';
-    title.textContent = 'Velocità';
-    this.speedPopover.appendChild(title);
-
-    for (const rate of PLAYBACK_SPEEDS) {
-      const item = document.createElement('button');
-      item.type = 'button';
-      item.className = 'btp-menu-item';
-      if (Math.abs(this.currentRate - rate) < 0.01) {
-        item.classList.add('btp-selected');
-      }
-      const row = document.createElement('span');
-      row.className = 'btp-menu-item-row';
-      row.textContent = `${rate}x`;
-      item.appendChild(row);
-
-      item.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.currentRate = rate;
-        this.speedBtnLabel.textContent = `${rate}x`;
-        this.renderSpeedMenu();
-        this.closePopovers();
-        this.callbacks.onSpeedChange(rate);
-      });
-
-      this.speedPopover.appendChild(item);
-    }
   }
 
   private renderQualityMenu(): void {
@@ -1002,12 +940,200 @@ export class PlayerUI {
     }
   }
 
-  private renderProfileMenu(): void {
-    this.profilePopover.replaceChildren();
-    const title = document.createElement('div');
-    title.className = 'btp-popover-title';
-    title.textContent = 'Profilo Anti-Lag';
-    this.profilePopover.appendChild(title);
+  private createGearHeader(titleText: string, showBack: boolean): HTMLDivElement {
+    const header = document.createElement('div');
+    header.className = 'btp-gear-header';
+    if (showBack) {
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'btp-gear-back-btn';
+      backBtn.title = 'Indietro';
+      backBtn.setAttribute('aria-label', 'Indietro');
+      backBtn.appendChild(createSvgIcon(ICON_PATHS.chevronLeft));
+      backBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.gearView = 'main';
+        this.renderGearPopover();
+      });
+      header.appendChild(backBtn);
+    }
+    const label = document.createElement('span');
+    label.textContent = titleText;
+    header.appendChild(label);
+    return header;
+  }
+
+  private renderGearPopover(): void {
+    this.gearPopover.replaceChildren();
+
+    if (this.gearView === 'speed') {
+      this.renderGearSpeedSubmenu();
+      return;
+    }
+    if (this.gearView === 'profile') {
+      this.renderGearProfileSubmenu();
+      return;
+    }
+    if (this.gearView === 'audio') {
+      this.renderGearAudioSubmenu();
+      return;
+    }
+    if (this.gearView === 'chat') {
+      this.renderGearChatSubmenu();
+      return;
+    }
+
+    this.gearPopover.appendChild(this.createGearHeader('Impostazioni', false));
+
+    const makeNavRow = (
+      iconPath: string,
+      label: string,
+      valueText: string,
+      highlightValue: boolean,
+      onClick: () => void,
+      hasSubmenu = true
+    ): HTMLButtonElement => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'btp-gear-row';
+
+      const left = document.createElement('span');
+      left.className = 'btp-gear-row-left';
+      left.append(createSvgIcon(iconPath), document.createTextNode(label));
+
+      const right = document.createElement('span');
+      right.className = highlightValue
+        ? 'btp-gear-row-right btp-accent-val'
+        : 'btp-gear-row-right';
+      if (valueText) {
+        right.appendChild(document.createTextNode(valueText));
+      }
+      if (hasSubmenu) {
+        right.appendChild(createSvgIcon(ICON_PATHS.chevronRight));
+      }
+
+      row.append(left, right);
+      row.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onClick();
+      });
+      return row;
+    };
+
+    const boostPct = Math.round((this.settings.volumeBoost ?? 1) * 100);
+    const compOn = Boolean(this.settings.audioCompressor);
+    const audioSummary =
+      compOn && boostPct > 100
+        ? `${boostPct}% • Norm.`
+        : compOn
+          ? 'Normalizz.'
+          : boostPct > 100
+            ? `${boostPct}%`
+            : 'Normale';
+
+    const chatSummary = CHAT_STYLE_LABELS[this.settings.chatOverlayStyle].label;
+    const profileSummary = BUFFER_PROFILES[this.settings.bufferProfile].label;
+
+    this.gearPopover.append(
+      makeNavRow(
+        ICON_PATHS.speed,
+        'Velocità',
+        `${this.currentRate}x`,
+        Math.abs(this.currentRate - 1) >= 0.01,
+        () => {
+          this.gearView = 'speed';
+          this.renderGearPopover();
+        }
+      ),
+      makeNavRow(
+        ICON_PATHS.profile,
+        'Profilo Anti-Lag',
+        profileSummary,
+        false,
+        () => {
+          this.gearView = 'profile';
+          this.renderGearPopover();
+        }
+      ),
+      makeNavRow(
+        ICON_PATHS.audio,
+        'Audio & Boost',
+        audioSummary,
+        compOn || boostPct > 100,
+        () => {
+          this.gearView = 'audio';
+          this.renderGearPopover();
+        }
+      ),
+      makeNavRow(
+        ICON_PATHS.chat,
+        'Chat su schermo',
+        chatSummary,
+        this.settings.chatOverlayStyle !== 'off',
+        () => {
+          this.gearView = 'chat';
+          this.renderGearPopover();
+        }
+      )
+    );
+
+    const divider = document.createElement('div');
+    divider.className = 'btp-gear-divider';
+    this.gearPopover.appendChild(divider);
+
+    this.gearPopover.append(
+      makeNavRow(
+        ICON_PATHS.stats,
+        'Statistiche (S)',
+        this.settings.showStats ? 'Attive' : 'Off',
+        this.settings.showStats,
+        () => {
+          this.toggleStats();
+        },
+        false
+      ),
+      makeNavRow(
+        ICON_PATHS.restoreNative,
+        'Player originale',
+        '',
+        false,
+        () => {
+          this.closePopovers();
+          this.callbacks.onRestoreNative();
+        },
+        false
+      )
+    );
+  }
+
+  private renderGearSpeedSubmenu(): void {
+    this.gearPopover.appendChild(this.createGearHeader('Velocità riproduzione', true));
+
+    for (const rate of PLAYBACK_SPEEDS) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'btp-menu-item';
+      if (Math.abs(this.currentRate - rate) < 0.01) {
+        item.classList.add('btp-selected');
+      }
+      const row = document.createElement('span');
+      row.className = 'btp-menu-item-row';
+      row.textContent = rate === 1 ? 'Normale (1x)' : `${rate}x`;
+      item.appendChild(row);
+
+      item.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.currentRate = rate;
+        this.closePopovers();
+        this.callbacks.onSpeedChange(rate);
+      });
+
+      this.gearPopover.appendChild(item);
+    }
+  }
+
+  private renderGearProfileSubmenu(): void {
+    this.gearPopover.appendChild(this.createGearHeader('Profilo Anti-Lag', true));
 
     for (const profileKey of BUFFER_PROFILE_ORDER) {
       const cfg = BUFFER_PROFILES[profileKey];
@@ -1030,26 +1156,88 @@ export class PlayerUI {
       item.addEventListener('click', (e) => {
         e.stopPropagation();
         this.settings.bufferProfile = profileKey;
-        this.renderProfileMenu();
         this.closePopovers();
         this.callbacks.onBufferProfileChange(profileKey);
       });
 
-      this.profilePopover.appendChild(item);
+      this.gearPopover.appendChild(item);
     }
   }
 
-  private renderChatPopover() {
-    this.chatPopover.replaceChildren();
-    const title = document.createElement('div');
-    title.className = 'btp-popover-title';
-    title.textContent = 'Chat su schermo';
-    this.chatPopover.appendChild(title);
+  private renderGearAudioSubmenu(): void {
+    this.gearPopover.appendChild(this.createGearHeader('Audio & Boost', true));
 
     const form = document.createElement('div');
     form.className = 'btp-popover-form';
 
-    // Stile
+    const boostRow = document.createElement('label');
+    boostRow.className = 'btp-form-row';
+    const boostHeader = document.createElement('span');
+    boostHeader.className = 'btp-form-label-row';
+    const boostLabel = document.createElement('span');
+    boostLabel.className = 'btp-form-label';
+    boostLabel.textContent = 'Volume Boost';
+    const boostValue = document.createElement('span');
+    boostValue.className = 'btp-form-value';
+    const currentBoostPct = Math.round((this.settings.volumeBoost ?? 1) * 100);
+    boostValue.textContent = `${currentBoostPct}%`;
+    boostHeader.append(boostLabel, boostValue);
+
+    const boostInput = document.createElement('input');
+    boostInput.type = 'range';
+    boostInput.className = 'btp-form-range';
+    boostInput.min = '100';
+    boostInput.max = '300';
+    boostInput.step = '10';
+    boostInput.value = String(currentBoostPct);
+    boostInput.setAttribute('aria-label', 'Volume Boost');
+    boostInput.addEventListener('input', () => {
+      const pct = Number(boostInput.value);
+      boostValue.textContent = `${pct}%`;
+      this.applyLocalSettingsPatch({ volumeBoost: pct / 100 });
+    });
+    boostRow.append(boostHeader, boostInput);
+
+    const compRow = document.createElement('label');
+    compRow.className = 'btp-form-check-row';
+    const compLabel = document.createElement('span');
+    compLabel.textContent = 'Compressore / Normalizzatore';
+    const compCheckbox = document.createElement('input');
+    compCheckbox.type = 'checkbox';
+    compCheckbox.className = 'btp-form-checkbox';
+    compCheckbox.checked = Boolean(this.settings.audioCompressor);
+    compCheckbox.addEventListener('change', () => {
+      this.applyLocalSettingsPatch({
+        audioCompressor: compCheckbox.checked,
+      });
+    });
+    compRow.append(compLabel, compCheckbox);
+
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'btp-menu-item';
+    resetBtn.textContent = 'Ripristina audio (100% • Off)';
+    resetBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      boostInput.value = '100';
+      boostValue.textContent = '100%';
+      compCheckbox.checked = false;
+      this.applyLocalSettingsPatch({
+        volumeBoost: 1,
+        audioCompressor: false,
+      });
+    });
+
+    form.append(boostRow, compRow, resetBtn);
+    this.gearPopover.appendChild(form);
+  }
+
+  private renderGearChatSubmenu(): void {
+    this.gearPopover.appendChild(this.createGearHeader('Chat su schermo (C)', true));
+
+    const form = document.createElement('div');
+    form.className = 'btp-popover-form';
+
     const styleRow = document.createElement('label');
     styleRow.className = 'btp-form-row';
     const styleHeader = document.createElement('span');
@@ -1068,6 +1256,7 @@ export class PlayerUI {
       opt.textContent = CHAT_STYLE_LABELS[styleKey].label;
       styleSelect.appendChild(opt);
     }
+    styleSelect.value = this.settings.chatOverlayStyle;
     styleSelect.addEventListener('change', () => {
       this.applyLocalSettingsPatch({
         chatOverlayStyle: styleSelect.value as ChatOverlayStyle,
@@ -1075,7 +1264,6 @@ export class PlayerUI {
     });
     styleRow.append(styleHeader, styleSelect);
 
-    // Posizione
     const posRow = document.createElement('label');
     posRow.className = 'btp-form-row';
     const posHeader = document.createElement('span');
@@ -1094,6 +1282,7 @@ export class PlayerUI {
       opt.textContent = CHAT_POSITION_LABELS[posKey];
       positionSelect.appendChild(opt);
     }
+    positionSelect.value = this.settings.chatOverlayPosition;
     positionSelect.addEventListener('change', () => {
       this.applyLocalSettingsPatch({
         chatOverlayPosition: positionSelect.value as ChatOverlayPosition,
@@ -1106,7 +1295,10 @@ export class PlayerUI {
       min: number,
       max: number,
       step: number,
-      ariaLabel: string
+      initialVal: number,
+      formatVal: (v: number) => string,
+      ariaLabel: string,
+      onInputVal: (v: number) => void
     ) => {
       const row = document.createElement('label');
       row.className = 'btp-form-row';
@@ -1117,6 +1309,7 @@ export class PlayerUI {
       labelSpan.textContent = label;
       const valueSpan = document.createElement('span');
       valueSpan.className = 'btp-form-value';
+      valueSpan.textContent = formatVal(initialVal);
       header.append(labelSpan, valueSpan);
 
       const input = document.createElement('input');
@@ -1125,49 +1318,82 @@ export class PlayerUI {
       input.min = String(min);
       input.max = String(max);
       input.step = String(step);
+      input.value = String(initialVal);
       input.setAttribute('aria-label', ariaLabel);
+      input.addEventListener('input', () => {
+        const num = Number(input.value);
+        valueSpan.textContent = formatVal(num);
+        onInputVal(num);
+      });
 
       row.append(header, input);
-      return { row, input, valueSpan };
+      return row;
     };
 
-    const opacityCtrl = createRangeRow('Opacità', 0, 90, 1, 'Opacità chat su schermo');
-    opacityCtrl.input.addEventListener('input', () => {
-      const pct = Number(opacityCtrl.input.value);
-      this.applyLocalSettingsPatch({ chatOverlayOpacity: pct / 100 });
-    });
+    const opacityPct = Math.round(this.settings.chatOverlayOpacity * 100);
+    const opacityRow = createRangeRow(
+      'Opacità',
+      0,
+      90,
+      1,
+      opacityPct,
+      (v) => `${v}%`,
+      'Opacità chat su schermo',
+      (pct) => this.applyLocalSettingsPatch({ chatOverlayOpacity: pct / 100 })
+    );
 
-    const fontSizeCtrl = createRangeRow('Testo', 12, 22, 1, 'Dimensione testo chat');
-    fontSizeCtrl.input.addEventListener('input', () => {
-      const size = Number(fontSizeCtrl.input.value);
-      this.applyLocalSettingsPatch({ chatOverlayFontSize: size });
-    });
+    const fontSizeRow = createRangeRow(
+      'Testo',
+      12,
+      22,
+      1,
+      this.settings.chatOverlayFontSize,
+      (v) => `${v}px`,
+      'Dimensione testo chat',
+      (size) => this.applyLocalSettingsPatch({ chatOverlayFontSize: size })
+    );
 
-    const heightCtrl = createRangeRow('Altezza', 140, 1000, 10, 'Altezza chat su schermo');
-    heightCtrl.input.addEventListener('input', () => {
-      const height = Number(heightCtrl.input.value);
-      this.applyLocalSettingsPatch({ chatOverlayHeight: height });
-    });
+    const heightRow = createRangeRow(
+      'Altezza',
+      140,
+      1000,
+      10,
+      this.settings.chatOverlayHeight,
+      (v) => `${v}px`,
+      'Altezza chat su schermo',
+      (height) => this.applyLocalSettingsPatch({ chatOverlayHeight: height })
+    );
 
-    const maxMsgCtrl = createRangeRow('Max messaggi', 3, 60, 1, 'Numero massimo di messaggi visibili');
-    maxMsgCtrl.input.addEventListener('input', () => {
-      const count = Number(maxMsgCtrl.input.value);
-      this.applyLocalSettingsPatch({ chatOverlayMaxMessages: count });
-    });
+    const maxMsgRow = createRangeRow(
+      'Max messaggi',
+      3,
+      60,
+      1,
+      this.settings.chatOverlayMaxMessages,
+      (v) => String(v),
+      'Numero massimo di messaggi visibili',
+      (count) => this.applyLocalSettingsPatch({ chatOverlayMaxMessages: count })
+    );
 
-    const fadeCtrl = createRangeRow('Dissolvenza', 4, 30, 1, 'Durata dissolvenza chat');
-    fadeCtrl.input.addEventListener('input', () => {
-      const sec = Number(fadeCtrl.input.value);
-      this.applyLocalSettingsPatch({ chatOverlayFadeSeconds: sec });
-    });
+    const fadeRow = createRangeRow(
+      'Dissolvenza',
+      4,
+      30,
+      1,
+      this.settings.chatOverlayFadeSeconds,
+      (v) => `${v}s`,
+      'Durata dissolvenza chat',
+      (sec) => this.applyLocalSettingsPatch({ chatOverlayFadeSeconds: sec })
+    );
 
     const fullscreenRow = document.createElement('label');
     fullscreenRow.className = 'btp-form-check-row';
     const fullscreenLabel = document.createElement('span');
-    fullscreenLabel.textContent = 'Solo a schermo intero';
+    fullscreenLabel.textContent = 'Solo a schermo intero / PiP';
     const fullscreenCheckbox = document.createElement('input');
     fullscreenCheckbox.type = 'checkbox';
     fullscreenCheckbox.className = 'btp-form-checkbox';
+    fullscreenCheckbox.checked = this.settings.chatOverlayFullscreenOnly;
     fullscreenCheckbox.addEventListener('change', () => {
       this.applyLocalSettingsPatch({
         chatOverlayFullscreenOnly: fullscreenCheckbox.checked,
@@ -1178,51 +1404,14 @@ export class PlayerUI {
     form.append(
       styleRow,
       posRow,
-      opacityCtrl.row,
-      fontSizeCtrl.row,
-      heightCtrl.row,
-      maxMsgCtrl.row,
-      fadeCtrl.row,
+      opacityRow,
+      fontSizeRow,
+      heightRow,
+      maxMsgRow,
+      fadeRow,
       fullscreenRow
     );
-    this.chatPopover.appendChild(form);
-
-    return {
-      styleSelect,
-      positionSelect,
-      opacityRange: opacityCtrl.input,
-      opacityValueEl: opacityCtrl.valueSpan,
-      fontSizeRange: fontSizeCtrl.input,
-      fontSizeValueEl: fontSizeCtrl.valueSpan,
-      heightRange: heightCtrl.input,
-      heightValueEl: heightCtrl.valueSpan,
-      maxMessagesRange: maxMsgCtrl.input,
-      maxMessagesValueEl: maxMsgCtrl.valueSpan,
-      fadeRange: fadeCtrl.input,
-      fadeValueEl: fadeCtrl.valueSpan,
-      fullscreenCheckbox,
-    };
-  }
-
-  private syncChatPopoverControls(): void {
-    const controls = this.chatControls;
-    if (!controls) {
-      return;
-    }
-    const opacityPct = Math.round(this.settings.chatOverlayOpacity * 100);
-    controls.styleSelect.value = this.settings.chatOverlayStyle;
-    controls.positionSelect.value = this.settings.chatOverlayPosition;
-    controls.opacityRange.value = String(opacityPct);
-    controls.opacityValueEl.textContent = `${opacityPct}%`;
-    controls.fontSizeRange.value = String(this.settings.chatOverlayFontSize);
-    controls.fontSizeValueEl.textContent = `${this.settings.chatOverlayFontSize}px`;
-    controls.heightRange.value = String(this.settings.chatOverlayHeight);
-    controls.heightValueEl.textContent = `${this.settings.chatOverlayHeight}px`;
-    controls.maxMessagesRange.value = String(this.settings.chatOverlayMaxMessages);
-    controls.maxMessagesValueEl.textContent = String(this.settings.chatOverlayMaxMessages);
-    controls.fadeRange.value = String(this.settings.chatOverlayFadeSeconds);
-    controls.fadeValueEl.textContent = `${this.settings.chatOverlayFadeSeconds}s`;
-    controls.fullscreenCheckbox.checked = this.settings.chatOverlayFullscreenOnly;
+    this.gearPopover.appendChild(form);
   }
 
   private applyLocalSettingsPatch(partial: Partial<PlayerSettings>): void {
@@ -1230,18 +1419,25 @@ export class PlayerUI {
     if (this.settings.chatOverlayStyle !== 'off') {
       this.lastActiveChatOverlayStyle = this.settings.chatOverlayStyle;
     }
-    this.syncChatPopoverControls();
     this.chatOverlay.updateSettings(this.settings);
+    if (this.openPopover === 'gear' && this.gearView === 'main') {
+      this.renderGearPopover();
+    }
     this.callbacks.onSettingsPatch?.(partial);
   }
 
   private updateQualityButtonLabel(): void {
     if (this.currentLevel < 0) {
-      this.qualityBtnLabel.textContent = 'Qualità';
+      this.qualityBtnLabel.textContent = 'Auto';
       return;
     }
     const found = this.levels.find((lvl) => lvl.index === this.currentLevel);
-    this.qualityBtnLabel.textContent = found ? found.name : 'Qualità';
+    if (!found) {
+      this.qualityBtnLabel.textContent = 'Qualità';
+      return;
+    }
+    const shortName = found.name.split('•')[0].trim();
+    this.qualityBtnLabel.textContent = shortName || found.name;
   }
 
   private updatePlayPauseButton(): void {
@@ -1260,7 +1456,6 @@ export class PlayerUI {
 
   private applyStatsVisibility(): void {
     this.statsPanelEl.classList.toggle('btp-visible', this.settings.showStats);
-    this.statsBtn.classList.toggle('btp-active', this.settings.showStats);
   }
 
   private applyThemePalette(): void {
@@ -1282,8 +1477,9 @@ export class PlayerUI {
     this.videoEl.muted = this.settings.muted;
     this.syncVolumeUI(this.settings.volume, this.settings.muted);
     this.applyStatsVisibility();
-    this.renderProfileMenu();
-    this.syncChatPopoverControls();
+    if (this.openPopover === 'gear') {
+      this.renderGearPopover();
+    }
     this.chatOverlay.updateSettings(this.settings);
   }
 
@@ -1331,10 +1527,105 @@ export class PlayerUI {
   }
 
   /**
-   * Returns the managed HTMLVideoElement inside the Shadow DOM.
+   * Returns the managed HTMLVideoElement inside the Light DOM.
    */
   public getVideoElement(): HTMLVideoElement {
     return this.videoEl;
+  }
+
+  /**
+   * Updates the active Picture-in-Picture visual state (button highlight + placeholder banner).
+   */
+  public setPipActive(active: boolean, showPlaceholder = false): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.isPipActive = active;
+    this.pipBtn.classList.toggle('btp-active', active);
+    this.pipBannerEl.classList.toggle('btp-visible', active && showPlaceholder);
+    const fsEl =
+      document.fullscreenElement ??
+      (document as Document & { webkitFullscreenElement?: Element | null })
+        .webkitFullscreenElement ??
+      null;
+    const isFs = Boolean(
+      fsEl && (fsEl === this.hostElement || fsEl.contains(this.hostElement))
+    );
+    this.chatOverlay.setFullscreen(isFs || active);
+  }
+
+  private boundPipWindow: Window | null = null;
+
+  /**
+   * Moves the full player UI root + video into an external Document PiP container,
+   * or restores them back into the main page's Shadow DOM.
+   */
+  public mountIntoExternalContainer(targetBody: HTMLElement | null): void {
+    if (this.destroyed) {
+      return;
+    }
+    if (this.boundPipWindow) {
+      this.boundPipWindow.removeEventListener('keydown', this.handleKeyDown, true);
+      this.boundPipWindow = null;
+    }
+    if (targetBody) {
+      const pipDoc = targetBody.ownerDocument;
+      const pipWin = pipDoc.defaultView;
+      if (pipWin) {
+        pipWin.addEventListener('keydown', this.handleKeyDown, true);
+        this.boundPipWindow = pipWin;
+      }
+      if (!pipDoc.getElementById('btp-pip-styles')) {
+        const pipStyle = pipDoc.createElement('style');
+        pipStyle.id = 'btp-pip-styles';
+        pipStyle.textContent = `
+          html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background: #000;
+            overflow: hidden;
+          }
+          ${PLAYER_STYLES}
+        `;
+        (pipDoc.head ?? pipDoc.documentElement).appendChild(pipStyle);
+      }
+      // Place video directly inside rootEl before clickSurfaceEl while inside Document PiP
+      this.rootEl.insertBefore(this.videoEl, this.clickSurfaceEl);
+      targetBody.appendChild(this.rootEl);
+      this.setPipActive(true, false);
+
+      // Keep main tab placeholder visible inside shadow root
+      let hostPlaceholder = this.shadow.querySelector<HTMLDivElement>(
+        '.btp-host-pip-placeholder'
+      );
+      if (!hostPlaceholder) {
+        hostPlaceholder = document.createElement('div');
+        hostPlaceholder.className = 'btp-pip-banner btp-visible btp-host-pip-placeholder';
+        const label = document.createElement('span');
+        label.textContent = 'Riproduzione attiva nella finestra Picture-in-Picture';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btp-pip-banner-btn';
+        btn.textContent = 'Riporta nella scheda';
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.handlePipButtonClick();
+        });
+        hostPlaceholder.append(label, btn);
+        this.shadow.appendChild(hostPlaceholder);
+      }
+    } else {
+      this.shadow.querySelector('.btp-host-pip-placeholder')?.remove();
+      if (this.videoEl.parentElement !== this.hostElement) {
+        this.hostElement.appendChild(this.videoEl);
+      }
+      if (this.rootEl.parentNode !== this.shadow) {
+        this.shadow.appendChild(this.rootEl);
+      }
+      this.setPipActive(false, false);
+    }
   }
 
   /**
@@ -1413,8 +1704,9 @@ export class PlayerUI {
 
     if (Math.abs(this.currentRate - state.playbackRate) >= 0.01) {
       this.currentRate = state.playbackRate;
-      this.speedBtnLabel.textContent = `${state.playbackRate}x`;
-      this.renderSpeedMenu();
+      if (this.openPopover === 'gear') {
+        this.renderGearPopover();
+      }
     }
 
     this.isStandaloneVod = Boolean(state.isStandaloneVod);
@@ -1517,7 +1809,7 @@ export class PlayerUI {
   }
 
   /**
-   * Applies updated user settings (volume, mute, stats visibility, buffer profile).
+   * Applies updated user settings (volume, mute, stats visibility, buffer profile, audio, chat).
    */
   public updateSettings(settings: PlayerSettings): void {
     if (this.destroyed) {
@@ -1560,9 +1852,14 @@ export class PlayerUI {
     document.removeEventListener('webkitfullscreenchange', this.handleFullscreenChange);
     document.removeEventListener('click', this.handleDocumentClick);
     window.removeEventListener('keydown', this.handleKeyDown, true);
+    if (this.boundPipWindow) {
+      this.boundPipWindow.removeEventListener('keydown', this.handleKeyDown, true);
+      this.boundPipWindow = null;
+    }
 
     this.chatOverlay.destroy();
     this.timeline.destroy();
+    this.rootEl.remove();
     this.videoEl.remove();
     this.shadow.replaceChildren();
   }

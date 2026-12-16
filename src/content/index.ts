@@ -1,4 +1,5 @@
 import { HlsDvrEngine } from '../player/hls-dvr-engine';
+import { VideoAudioProcessor } from '../player/audio-processor';
 import {
   parseTwitchStoryboardInfo,
   TimelinePreviewProvider,
@@ -97,10 +98,13 @@ class BetterTwitchController {
   private replacer: PlayerReplacer | null = null;
   private ui: PlayerUI | null = null;
   private engine: HlsDvrEngine | null = null;
+  private audioProcessor: VideoAudioProcessor | null = null;
   private chatObserver: ChatObserver | null = null;
   private ircChat: TwitchIrcChat | null = null;
   private chatHistory: ChatHistorySync | null = null;
   private previewProvider: TimelinePreviewProvider | null = null;
+  private docPipWindow: Window | null = null;
+  private wantPersistentPip = false;
   private emoteMap = new Map<string, ThirdPartyEmote>();
   private emoteLoadSeq = 0;
   private appliedEmoteSeq = 0;
@@ -133,6 +137,14 @@ class BetterTwitchController {
   };
   private readonly onVodVideoCheckpoint = (): void => {
     this.persistActiveVodProgress(true);
+  };
+  private readonly onEnterNativePip = (): void => {
+    this.wantPersistentPip = true;
+    this.ui?.setPipActive(true, true);
+  };
+  private readonly onLeaveNativePip = (): void => {
+    this.wantPersistentPip = false;
+    this.ui?.setPipActive(false, false);
   };
 
   constructor(initialSettings: PlayerSettings) {
@@ -205,6 +217,11 @@ class BetterTwitchController {
   private applySettingsToActiveSession(nextSettings: PlayerSettings): void {
     this.engine?.updateSettings(nextSettings);
     this.ui?.updateSettings(nextSettings);
+    this.audioProcessor?.update({
+      volumeBoost: nextSettings.volumeBoost,
+      compressorEnabled: nextSettings.audioCompressor,
+    });
+    this.chatObserver?.setPaused(nextSettings.chatOverlayStyle === 'off');
   }
 
   private handleSettingsChange(nextSettings: PlayerSettings): void {
@@ -212,6 +229,8 @@ class BetterTwitchController {
     this.settings = nextSettings;
 
     if (!nextSettings.enabled) {
+      this.wantPersistentPip = false;
+      this.closeActivePip(false);
       this.removeReturnPill();
       this.teardownSession();
       return;
@@ -237,6 +256,14 @@ class BetterTwitchController {
     }
 
     this.clearNativeRecoveryTimer();
+    const keepPipAcrossNavigation =
+      route.kind !== 'none' && this.settings.enabled && this.isPipCurrentlyOpen();
+    if (!keepPipAcrossNavigation) {
+      this.wantPersistentPip = false;
+      this.closeActivePip(false);
+    } else {
+      this.wantPersistentPip = true;
+    }
     this.currentRoute = route;
     this.nativeFallbackForRoute = false;
     this.removeReturnPill();
@@ -257,14 +284,126 @@ class BetterTwitchController {
     }
   }
 
+  private isPipCurrentlyOpen(): boolean {
+    if (this.docPipWindow && !this.docPipWindow.closed) {
+      return true;
+    }
+    return Boolean(
+      typeof document !== 'undefined' && document.pictureInPictureElement
+    );
+  }
+
+  private closeActivePip(preserveIntent: boolean): void {
+    if (!preserveIntent) {
+      this.wantPersistentPip = false;
+    }
+    if (this.docPipWindow) {
+      const win = this.docPipWindow;
+      this.docPipWindow = null;
+      this.ui?.mountIntoExternalContainer(null);
+      try {
+        if (!win.closed) {
+          win.close();
+        }
+      } catch {
+        // Ignore window close errors.
+      }
+    }
+    if (typeof document !== 'undefined' && document.pictureInPictureElement) {
+      void document.exitPictureInPicture().catch(() => {});
+    }
+    this.ui?.setPipActive(false, false);
+  }
+
+  private async togglePersistentPip(): Promise<void> {
+    if (!this.ui) {
+      return;
+    }
+
+    if (this.isPipCurrentlyOpen()) {
+      this.closeActivePip(false);
+      return;
+    }
+
+    await this.openPersistentPip();
+  }
+
+  private async openPersistentPip(): Promise<void> {
+    if (!this.ui) {
+      return;
+    }
+
+    const docPipApi = (
+      window as Window & {
+        documentPictureInPicture?: {
+          window?: Window | null;
+          requestWindow: (opts?: {
+            width?: number;
+            height?: number;
+          }) => Promise<Window>;
+        };
+      }
+    ).documentPictureInPicture;
+
+    if (docPipApi && typeof docPipApi.requestWindow === 'function') {
+      try {
+        let pipWin =
+          docPipApi.window && !docPipApi.window.closed ? docPipApi.window : null;
+        if (!pipWin) {
+          pipWin = await docPipApi.requestWindow({ width: 640, height: 360 });
+        }
+        if (!this.ui) {
+          pipWin.close();
+          return;
+        }
+        pipWin.document.body.replaceChildren();
+        this.docPipWindow = pipWin;
+        this.wantPersistentPip = true;
+        this.ui.mountIntoExternalContainer(pipWin.document.body);
+
+        pipWin.addEventListener('pagehide', () => {
+          if (this.docPipWindow === pipWin) {
+            this.docPipWindow = null;
+            this.wantPersistentPip = false;
+            this.ui?.mountIntoExternalContainer(null);
+          }
+        });
+        return;
+      } catch {
+        // Fall through to standard HTMLVideoElement Picture-in-Picture API
+        // (for instance when triggered automatically without a fresh user gesture).
+      }
+    }
+
+    const video = this.ui.getVideoElement();
+    if (typeof video.requestPictureInPicture === 'function') {
+      try {
+        await video.requestPictureInPicture();
+        this.wantPersistentPip = true;
+        this.ui.setPipActive(true, true);
+      } catch {
+        // Browser blocked PiP without user gesture; wait for user click.
+      }
+    }
+  }
+
   private teardownSession(): void {
     this.persistActiveVodProgress(true);
     this.sessionGeneration++;
+
+    if (this.docPipWindow && !this.wantPersistentPip) {
+      this.closeActivePip(false);
+    } else if (this.ui && this.docPipWindow) {
+      // Detach current UI cleanly while keeping docPipWindow alive if wantPersistentPip is true
+      this.ui.mountIntoExternalContainer(null);
+    }
 
     const activeVideo = this.ui?.getVideoElement();
     if (activeVideo) {
       activeVideo.removeEventListener('pause', this.onVodVideoCheckpoint);
       activeVideo.removeEventListener('seeked', this.onVodVideoCheckpoint);
+      activeVideo.removeEventListener('enterpictureinpicture', this.onEnterNativePip);
+      activeVideo.removeEventListener('leavepictureinpicture', this.onLeaveNativePip);
     }
 
     if (this.uiRefreshTimer !== null) {
@@ -288,6 +427,9 @@ class BetterTwitchController {
 
     this.previewProvider?.clear();
     this.previewProvider = null;
+
+    this.audioProcessor?.destroy();
+    this.audioProcessor = null;
 
     this.emoteMap.clear();
     this.emoteLoadSeq++;
@@ -498,8 +640,6 @@ class BetterTwitchController {
         },
         onQualityChange: (levelIndex) => {
           this.engine?.setQuality(levelIndex);
-          const autoQuality = levelIndex === -1;
-          void saveSettings({ autoQuality });
         },
         onBufferProfileChange: (profile) => {
           this.engine?.setBufferProfile(profile);
@@ -509,6 +649,9 @@ class BetterTwitchController {
         onStatsToggle: (showStats) => {
           this.settings = { ...this.settings, showStats };
           void saveSettings({ showStats });
+        },
+        onPipToggle: () => {
+          void this.togglePersistentPip();
         },
         onSettingsPatch: (partial) => {
           const merged = { ...this.settings, ...partial };
@@ -589,7 +732,19 @@ class BetterTwitchController {
       this.settings
     );
 
-    const engine = new HlsDvrEngine(ui.getVideoElement(), this.settings);
+    const videoElement = ui.getVideoElement();
+    videoElement.addEventListener('enterpictureinpicture', this.onEnterNativePip);
+    videoElement.addEventListener('leavepictureinpicture', this.onLeaveNativePip);
+    if ('autoPictureInPicture' in videoElement) {
+      (videoElement as HTMLVideoElement & { autoPictureInPicture?: boolean }).autoPictureInPicture = true;
+    }
+
+    const audioProcessor = new VideoAudioProcessor(videoElement, {
+      volumeBoost: this.settings.volumeBoost,
+      compressorEnabled: this.settings.audioCompressor,
+    });
+
+    const engine = new HlsDvrEngine(videoElement, this.settings);
     engine.setStreamContext(authToken, supportedCodecs);
 
     const chatHistory = new ChatHistorySync({
@@ -658,7 +813,22 @@ class BetterTwitchController {
 
     this.ui = ui;
     this.engine = engine;
+    this.audioProcessor = audioProcessor;
     this.chatHistory = chatHistory;
+    if (this.wantPersistentPip && this.docPipWindow && !this.docPipWindow.closed) {
+      this.docPipWindow.document.body.replaceChildren();
+      ui.mountIntoExternalContainer(this.docPipWindow.document.body);
+    } else if (this.wantPersistentPip) {
+      videoElement.addEventListener(
+        'loadedmetadata',
+        () => {
+          if (gen === this.sessionGeneration && this.wantPersistentPip && !this.isPipCurrentlyOpen()) {
+            void this.openPersistentPip();
+          }
+        },
+        { once: true }
+      );
+    }
     this.previewProvider = new TimelinePreviewProvider();
     this.previewProvider.setOnFrameReady(() => {
       this.ui?.refreshTimelinePreview();
@@ -714,7 +884,10 @@ class BetterTwitchController {
       this.chatHistory.recordLiveMessage(this.enrichChatMessage(timestampedMsg));
     };
 
-    this.chatObserver = new ChatObserver(recordIncomingChat);
+    this.chatObserver = new ChatObserver(
+      recordIncomingChat,
+      this.settings.chatOverlayStyle === 'off'
+    );
     if (route.kind === 'live') {
       this.ircChat = new TwitchIrcChat(route.channel, recordIncomingChat);
     }
@@ -729,6 +902,9 @@ class BetterTwitchController {
         timelineState,
         this.settings.chatOverlayMaxMessages
       );
+      if (this.isStandaloneVodSession) {
+        this.replacer?.syncSuppressedVideoTime(timelineState.currentEpochMs / 1000);
+      }
       return timelineState;
     };
 
@@ -770,6 +946,16 @@ class BetterTwitchController {
 
     this.uiRefreshTimer = window.setInterval(() => {
       if (gen !== this.sessionGeneration || !this.engine || !this.ui) {
+        return;
+      }
+      const isDocHidden =
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden' &&
+        !this.isPipCurrentlyOpen();
+      if (isDocHidden) {
+        if (this.isStandaloneVodSession) {
+          this.persistActiveVodProgress(false);
+        }
         return;
       }
       const timelineState = syncTimelineAndChat();

@@ -78,6 +78,66 @@ function normalizeIntervalSeconds(rawValue: number): number {
   return rawValue >= 1000 ? rawValue / 1000 : rawValue;
 }
 
+function revokeObjectUrlIfBlob(url: string | undefined): void {
+  if (
+    url &&
+    url.startsWith('blob:') &&
+    typeof URL !== 'undefined' &&
+    typeof URL.revokeObjectURL === 'function'
+  ) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore revoke errors.
+    }
+  }
+}
+
+function encodeCanvasSnapshotAsync(
+  canvas: HTMLCanvasElement,
+  quality = 0.65
+): Promise<string | null> {
+  if (
+    typeof canvas.toBlob === 'function' &&
+    typeof URL !== 'undefined' &&
+    typeof URL.createObjectURL === 'function'
+  ) {
+    return new Promise<string | null>((resolve) => {
+      try {
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              try {
+                const fallback = canvas.toDataURL('image/jpeg', quality);
+                resolve(fallback && fallback.startsWith('data:image/') ? fallback : null);
+              } catch {
+                resolve(null);
+              }
+              return;
+            }
+            try {
+              resolve(URL.createObjectURL(blob));
+            } catch {
+              resolve(null);
+            }
+          },
+          'image/jpeg',
+          quality
+        );
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  try {
+    const url = canvas.toDataURL('image/jpeg', quality);
+    return Promise.resolve(url && url.startsWith('data:image/') ? url : null);
+  } catch {
+    return Promise.resolve(null);
+  }
+}
+
 function resolveSheetUrl(rawPath: string, infoUrl: string): string | null {
   const trimmed = rawPath.trim();
   if (!trimmed) {
@@ -882,26 +942,31 @@ export class VodFrameScrubber {
         return;
       }
       ctx.drawImage(this.video, 0, 0, SNAPSHOT_WIDTH, SNAPSHOT_HEIGHT);
-      const url = this.canvas.toDataURL('image/jpeg', 0.65);
-      if (!url || !url.startsWith('data:image/')) {
-        return;
-      }
-
-      this.cache.set(bucket, url);
-      if (this.cache.size > VOD_SCRUB_CACHE_LIMIT) {
-        const oldestKey = this.cache.keys().next().value;
-        if (oldestKey !== undefined) {
-          this.cache.delete(oldestKey);
-        }
-      }
-
       this.inFlightBucket = null;
       if (this.timeoutTimer !== null) {
         clearTimeout(this.timeoutTimer);
         this.timeoutTimer = null;
       }
+      void encodeCanvasSnapshotAsync(this.canvas, 0.65).then((url) => {
+        if (this.destroyed || !url) {
+          return;
+        }
+        const existing = this.cache.get(bucket);
+        if (existing && existing !== url) {
+          revokeObjectUrlIfBlob(existing);
+        }
+        this.cache.set(bucket, url);
+        if (this.cache.size > VOD_SCRUB_CACHE_LIMIT) {
+          const oldestKey = this.cache.keys().next().value;
+          if (oldestKey !== undefined) {
+            revokeObjectUrlIfBlob(this.cache.get(oldestKey));
+            this.cache.delete(oldestKey);
+          }
+        }
+        this.pendingOnReady?.();
+      });
+
       this.scheduleIdleStopLoad();
-      this.pendingOnReady?.();
 
       if (this.pendingBucket !== null && !this.destroyed) {
         const nextBucket = this.pendingBucket;
@@ -949,6 +1014,9 @@ export class VodFrameScrubber {
       this.video.remove();
       this.video = null;
     }
+    for (const url of this.cache.values()) {
+      revokeObjectUrlIfBlob(url);
+    }
     this.cache.clear();
     this.pendingOnReady = null;
     this.inFlightBucket = null;
@@ -968,6 +1036,8 @@ export class TimelinePreviewProvider {
   private onFrameReady: (() => void) | null = null;
   private snapshots: Array<{ epochMs: number; url: string }> = [];
   private lastCaptureAtMs = Date.now();
+  private captureInFlight = false;
+  private generation = 0;
   private canvas: HTMLCanvasElement | null = null;
 
   public setStoryboard(spec: StoryboardSpec | null): void {
@@ -1000,6 +1070,8 @@ export class TimelinePreviewProvider {
   public captureLiveSnapshot(video: HTMLVideoElement, epochMs: number): void {
     if (
       typeof document === 'undefined' ||
+      document.visibilityState === 'hidden' ||
+      this.captureInFlight ||
       !Number.isFinite(epochMs) ||
       video.paused ||
       video.readyState < 2 ||
@@ -1025,17 +1097,33 @@ export class TimelinePreviewProvider {
         return;
       }
       ctx.drawImage(video, 0, 0, SNAPSHOT_WIDTH, SNAPSHOT_HEIGHT);
-      const url = this.canvas.toDataURL('image/jpeg', 0.65);
-      if (!url || !url.startsWith('data:image/')) {
-        return;
-      }
-
       this.lastCaptureAtMs = now;
-      this.snapshots.push({ epochMs, url });
-      if (this.snapshots.length > MAX_LIVE_SNAPSHOTS) {
-        this.snapshots.splice(0, this.snapshots.length - MAX_LIVE_SNAPSHOTS);
-      }
+      this.captureInFlight = true;
+      const gen = this.generation;
+      void encodeCanvasSnapshotAsync(this.canvas, 0.65)
+        .then((url) => {
+          if (gen !== this.generation || !url) {
+            revokeObjectUrlIfBlob(url ?? undefined);
+            return;
+          }
+          this.snapshots.push({ epochMs, url });
+          if (this.snapshots.length > MAX_LIVE_SNAPSHOTS) {
+            const removed = this.snapshots.splice(
+              0,
+              this.snapshots.length - MAX_LIVE_SNAPSHOTS
+            );
+            for (const item of removed) {
+              revokeObjectUrlIfBlob(item.url);
+            }
+          }
+        })
+        .finally(() => {
+          if (gen === this.generation) {
+            this.captureInFlight = false;
+          }
+        });
     } catch {
+      this.captureInFlight = false;
       // Ignore tainted canvas or decoding errors gracefully.
     }
   }
@@ -1094,10 +1182,15 @@ export class TimelinePreviewProvider {
   }
 
   public clear(): void {
+    this.generation++;
+    this.captureInFlight = false;
     this.storyboard = null;
     this.vodScrubber?.destroy();
     this.vodScrubber = null;
     this.onFrameReady = null;
+    for (const snap of this.snapshots) {
+      revokeObjectUrlIfBlob(snap.url);
+    }
     this.snapshots = [];
     this.lastCaptureAtMs = 0;
   }

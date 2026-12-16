@@ -236,6 +236,8 @@ export function parseTwitchChatMessageElement(el: Element): ChatMessage | null {
 /**
  * Watches Twitch live and VOD chat containers via `MutationObserver` and a
  * periodic container re-check, emitting each parsed `ChatMessage` at most once.
+ * Disconnects the broad `document.body` observer once a chat container is bound
+ * and supports pausing observation when on-screen chat is not needed.
  */
 export class ChatObserver {
   private readonly onMessage: (msg: ChatMessage) => void;
@@ -243,15 +245,33 @@ export class ChatObserver {
   private readonly containerObservers = new Map<Element, MutationObserver>();
   private bodyObserver: MutationObserver | null = null;
   private recheckTimer: ReturnType<typeof setInterval> | null = null;
+  private paused = false;
   private destroyed = false;
 
-  constructor(onMessage: (msg: ChatMessage) => void) {
+  constructor(onMessage: (msg: ChatMessage) => void, initiallyPaused = false) {
     this.onMessage = onMessage;
-    this.start();
+    this.paused = initiallyPaused;
+    if (!this.paused) {
+      this.start();
+    }
+  }
+
+  public setPaused(paused: boolean): void {
+    if (this.destroyed || this.paused === paused) {
+      return;
+    }
+    this.paused = paused;
+    if (paused) {
+      this.stopActiveObservers();
+    } else {
+      this.start();
+    }
   }
 
   private start(): void {
     if (
+      this.destroyed ||
+      this.paused ||
       typeof document === 'undefined' ||
       typeof MutationObserver === 'undefined' ||
       !document.body
@@ -259,24 +279,62 @@ export class ChatObserver {
       return;
     }
 
-    this.bodyObserver = new MutationObserver((mutations) => {
-      this.handleMutations(mutations, true);
-    });
-    this.bodyObserver.observe(document.body, {
-      childList: true,
-      subtree: true,
-    });
-
     this.attachToContainers();
-    this.recheckTimer = setInterval(() => {
-      if (!this.destroyed) {
-        this.attachToContainers();
+    this.syncBodyObserver();
+
+    if (this.recheckTimer === null) {
+      this.recheckTimer = setInterval(() => {
+        if (!this.destroyed && !this.paused) {
+          this.attachToContainers();
+          this.syncBodyObserver();
+        }
+      }, CONTAINER_RECHECK_INTERVAL_MS);
+    }
+  }
+
+  private syncBodyObserver(): void {
+    if (this.destroyed || this.paused || typeof document === 'undefined' || !document.body) {
+      return;
+    }
+    if (this.containerObservers.size > 0) {
+      if (this.bodyObserver) {
+        this.bodyObserver.disconnect();
+        this.bodyObserver = null;
       }
-    }, CONTAINER_RECHECK_INTERVAL_MS);
+      return;
+    }
+    if (!this.bodyObserver && typeof MutationObserver !== 'undefined') {
+      const scope =
+        document.querySelector(
+          '.channel-root__right-column, [data-a-target="right-column-chat-bar"]'
+        ) ?? document.body;
+      this.bodyObserver = new MutationObserver((mutations) => {
+        this.handleMutations(mutations, true);
+      });
+      this.bodyObserver.observe(scope, {
+        childList: true,
+        subtree: true,
+      });
+    }
+  }
+
+  private stopActiveObservers(): void {
+    if (this.bodyObserver) {
+      this.bodyObserver.disconnect();
+      this.bodyObserver = null;
+    }
+    for (const observer of this.containerObservers.values()) {
+      observer.disconnect();
+    }
+    this.containerObservers.clear();
+    if (this.recheckTimer !== null) {
+      clearInterval(this.recheckTimer);
+      this.recheckTimer = null;
+    }
   }
 
   private attachToContainers(): void {
-    if (this.destroyed || typeof document === 'undefined') {
+    if (this.destroyed || this.paused || typeof document === 'undefined') {
       return;
     }
 
@@ -315,7 +373,7 @@ export class ChatObserver {
     mutations: MutationRecord[],
     checkContainers: boolean
   ): void {
-    if (this.destroyed) {
+    if (this.destroyed || this.paused) {
       return;
     }
 
@@ -340,6 +398,7 @@ export class ChatObserver {
 
     if (checkContainers && sawElementAddition) {
       this.attachToContainers();
+      this.syncBodyObserver();
     }
   }
 
@@ -384,20 +443,6 @@ export class ChatObserver {
       return;
     }
     this.destroyed = true;
-
-    if (this.bodyObserver) {
-      this.bodyObserver.disconnect();
-      this.bodyObserver = null;
-    }
-
-    for (const observer of this.containerObservers.values()) {
-      observer.disconnect();
-    }
-    this.containerObservers.clear();
-
-    if (this.recheckTimer !== null) {
-      clearInterval(this.recheckTimer);
-      this.recheckTimer = null;
-    }
+    this.stopActiveObservers();
   }
 }

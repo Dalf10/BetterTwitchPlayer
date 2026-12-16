@@ -480,11 +480,19 @@ function getPayloadByteLength(data: unknown): number {
   return 0;
 }
 
-function cloneToArrayBuffer(data: unknown): ArrayBuffer | null {
+function cloneToArrayBuffer(data: unknown, allowTransfer = false): ArrayBuffer | null {
   if (data instanceof ArrayBuffer) {
-    return data.slice(0);
+    return allowTransfer ? data : data.slice(0);
   }
   if (ArrayBuffer.isView(data)) {
+    if (
+      allowTransfer &&
+      data.byteOffset === 0 &&
+      data.byteLength === data.buffer.byteLength &&
+      data.buffer instanceof ArrayBuffer
+    ) {
+      return data.buffer;
+    }
     const view = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     const copy = new Uint8Array(view.byteLength);
     copy.set(view);
@@ -633,6 +641,7 @@ export class HlsDvrEngine {
   private destroyed = false;
 
   private readonly listeners = new Map<EngineEvent, Set<EngineEventHandler>>();
+  private lastTimelineEmitAtMs = 0;
   private readonly onVideoPlay = () => {
     if (this.resumeFromPause()) {
       return;
@@ -642,7 +651,10 @@ export class HlsDvrEngine {
   private readonly onVideoPause = () => this.handleVideoPause();
   private readonly onVideoTimeUpdate = () => {
     this.checkLiveEdgePlaybackRate();
-    this.emitTimeline();
+    const now = Date.now();
+    if (now - this.lastTimelineEmitAtMs >= 250) {
+      this.emitTimeline();
+    }
   };
   private readonly onVideoSeeked = () => {
     this.pendingTargetEpochMs = null;
@@ -688,7 +700,9 @@ export class HlsDvrEngine {
         }
         this.checkLiveEdgePlaybackRate();
         this.checkUltraLowLatencySnap();
-        this.emitTimeline();
+        if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+          this.emitTimeline();
+        }
       }
     }, 500);
   }
@@ -1131,6 +1145,21 @@ export class HlsDvrEngine {
 
     if (prev.muted !== settings.muted) {
       this.video.muted = settings.muted;
+    }
+
+    if (
+      prev.autoQuality !== settings.autoQuality ||
+      prev.preferredQuality !== settings.preferredQuality
+    ) {
+      if (settings.autoQuality) {
+        this.desiredLevelIndex = -1;
+        if (this.hls && this.mode !== 'local-dvr') {
+          this.hls.currentLevel = -1;
+        }
+      } else if (this.hls && this.hls.levels.length > 0 && this.mode !== 'local-dvr') {
+        this.desiredLevelIndex = -1;
+        this.applyPreferredQuality(this.hls.levels.length);
+      }
     }
 
     if (prev.adSwapEnabled && !settings.adSwapEnabled) {
@@ -1758,16 +1787,21 @@ export class HlsDvrEngine {
               progressiveChunks.length = 0;
               return;
             }
-            const fullPayload =
+            const usedProgressive =
               getPayloadByteLength(response.data) === 0 &&
-              progressiveChunks.length > 0
-                ? concatUint8Arrays(progressiveChunks)
-                : response.data;
+              progressiveChunks.length > 0;
+            const fullPayload = usedProgressive
+              ? concatUint8Arrays(progressiveChunks)
+              : response.data;
             progressiveChunks.length = 0;
-            engine.handleNetworkLoadSuccess(ctx, {
-              ...response,
-              data: fullPayload,
-            });
+            engine.handleNetworkLoadSuccess(
+              ctx,
+              {
+                ...response,
+                data: fullPayload,
+              },
+              usedProgressive
+            );
           },
         };
 
@@ -1875,7 +1909,8 @@ export class HlsDvrEngine {
 
   private handleNetworkLoadSuccess(
     context: LoaderContext,
-    response: LoaderResponse
+    response: LoaderResponse,
+    ownsPayloadBuffer = false
   ): void {
     if (this.destroyed || this.mode !== 'live') {
       return;
@@ -1902,9 +1937,33 @@ export class HlsDvrEngine {
         if (fragCtx.frag.url?.toLowerCase().includes('stitched-ad')) {
           return;
         }
-        this.captureLiveFragment(fragCtx.frag, response.data);
+        this.captureLiveFragment(fragCtx.frag, response.data, ownsPayloadBuffer);
       }
     }
+  }
+
+  private getTargetBackupHeight(): number | undefined {
+    if (!this.hls) {
+      return undefined;
+    }
+    const idx =
+      this.desiredLevelIndex >= 0
+        ? this.desiredLevelIndex
+        : this.hls.currentLevel;
+    if (idx >= 0 && idx < this.hls.levels.length) {
+      const h = this.hls.levels[idx]?.height ?? 0;
+      if (h > 0) {
+        return h;
+      }
+    }
+    const prefMatch = /^(\d+)p/i.exec(this.settings.preferredQuality.trim());
+    if (!this.settings.autoQuality && prefMatch) {
+      const parsed = Number.parseInt(prefMatch[1], 10);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return parsed;
+      }
+    }
+    return undefined;
   }
 
   private async resolveBackupPlaylist(): Promise<{ url: string; text: string } | null> {
@@ -1928,11 +1987,13 @@ export class HlsDvrEngine {
       const channel = this.streamInfo.channel;
       const authToken = this.authToken;
       const supportedCodecs = this.supportedCodecs;
+      const targetHeight = this.getTargetBackupHeight();
 
       this.backupFetchPromise = this.requestBackupLivePlaylist(
         channel,
         authToken,
-        supportedCodecs
+        supportedCodecs,
+        targetHeight
       ).finally(() => {
         this.backupFetchPromise = null;
       });
@@ -1950,7 +2011,8 @@ export class HlsDvrEngine {
   private async requestBackupLivePlaylist(
     channel: string,
     authToken?: string,
-    supportedCodecs?: string
+    supportedCodecs?: string,
+    targetHeight?: number
   ): Promise<BackupLivePlaylistResult | null> {
     if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
       return null;
@@ -1961,6 +2023,7 @@ export class HlsDvrEngine {
       channel,
       authToken,
       supportedCodecs,
+      targetHeight,
     };
 
     return new Promise<BackupLivePlaylistResult | null>((resolve) => {
@@ -1981,11 +2044,15 @@ export class HlsDvrEngine {
     });
   }
 
-  private captureLiveFragment(frag: Fragment, rawData: unknown): void {
+  private captureLiveFragment(
+    frag: Fragment,
+    rawData: unknown,
+    ownsBuffer = false
+  ): void {
     if (this.adSwapActive || frag.url?.toLowerCase().includes('stitched-ad')) {
       return;
     }
-    const bufferCopy = cloneToArrayBuffer(rawData);
+    const bufferCopy = cloneToArrayBuffer(rawData, ownsBuffer);
     if (!bufferCopy) {
       return;
     }
@@ -2001,9 +2068,7 @@ export class HlsDvrEngine {
       return;
     }
 
-    const existingSegments = this.ringBuffer.getAll();
-    const prev =
-      existingSegments.length > 0 ? existingSegments[existingSegments.length - 1] : null;
+    const prev = this.ringBuffer.getLast();
 
     let programDateTimeMs: number;
     if (
@@ -2099,6 +2164,11 @@ export class HlsDvrEngine {
         return;
       }
 
+      if (hasStitchedAd(m3u8Text)) {
+        // Never pollute the local DVR ring buffer with stitched-ad segments while paused/rewound.
+        return;
+      }
+
       const parsed = parseMediaPlaylistSegments(m3u8Text, playlistUrl);
       if (parsed.length === 0) {
         return;
@@ -2107,12 +2177,14 @@ export class HlsDvrEngine {
       const lastParsed = parsed[parsed.length - 1];
       this.targetDurationSeconds = Math.max(1, lastParsed.targetDuration);
 
-      const existing = this.ringBuffer.getAll();
-      const maxCachedSn =
-        existing.length > 0 ? existing[existing.length - 1].sn : -1;
+      const lastCached = this.ringBuffer.getLast();
+      const maxCachedSn = lastCached ? lastCached.sn : -1;
 
       const missing = parsed.filter(
-        (seg) => !this.ringBuffer.get(seg.sn) && seg.sn > maxCachedSn
+        (seg) =>
+          !this.ringBuffer.get(seg.sn) &&
+          seg.sn > maxCachedSn &&
+          !seg.url.toLowerCase().includes('stitched-ad')
       );
 
       // Process sequentially in small batches to stay gentle on bandwidth while keeping order.
@@ -2144,8 +2216,7 @@ export class HlsDvrEngine {
           return;
         }
 
-        const latest = this.ringBuffer.getAll();
-        const prev = latest.length > 0 ? latest[latest.length - 1] : null;
+        const prev = this.ringBuffer.getLast();
         const pdtMs =
           seg.programDateTimeMs ??
           (prev
@@ -2612,6 +2683,7 @@ export class HlsDvrEngine {
 
   private emitTimeline(): void {
     if (!this.destroyed && (this.streamInfo || this.isStandaloneVod)) {
+      this.lastTimelineEmitAtMs = Date.now();
       this.emit('timeline', this.getTimelineState());
     }
   }
@@ -2671,7 +2743,7 @@ export class HlsDvrEngine {
         vodStartEpochMs: this.streamInfo.vodStartedAtMs,
         vodAvailable: this.streamInfo.vodAvailable,
         enableVodRewind: this.settings.enableVodRewind,
-        hasRingSegments: this.ringBuffer.getAll().length > 0,
+        hasRingSegments: this.ringBuffer.hasSegments(),
       });
 
       if (resolution.targetMode === 'local-dvr') {

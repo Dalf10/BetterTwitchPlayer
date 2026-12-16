@@ -19,7 +19,7 @@ await Promise.all([
     format: 'iife',
     platform: 'browser',
     target: 'chrome116',
-    minify: false,
+    minify: true,
     sourcemap: false,
   }),
   esbuild.build({
@@ -29,7 +29,7 @@ await Promise.all([
     format: 'iife',
     platform: 'browser',
     target: 'chrome116',
-    minify: false,
+    minify: true,
     sourcemap: false,
   }),
   esbuild.build({
@@ -39,7 +39,7 @@ await Promise.all([
     format: 'iife',
     platform: 'browser',
     target: 'chrome116',
-    minify: false,
+    minify: true,
     sourcemap: false,
   }),
 ]);

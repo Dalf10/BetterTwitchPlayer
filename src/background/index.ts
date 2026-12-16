@@ -71,7 +71,8 @@ export async function handleBackgroundRequest(
           req.channel,
           req.authToken,
           req.supportedCodecs,
-          req.playerTypes
+          req.playerTypes,
+          req.targetHeight
         );
         return { ok: true, data };
       }

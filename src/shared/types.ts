@@ -94,6 +94,8 @@ export interface PlayerSettings {
   autoQuality: boolean;
   preferredQuality: string;
   volume: number;
+  volumeBoost: number;
+  audioCompressor: boolean;
   muted: boolean;
   showStats: boolean;
   chatOverlayStyle: ChatOverlayStyle;
@@ -195,6 +197,7 @@ export type BackgroundRequest =
       authToken?: string;
       supportedCodecs?: string;
       playerTypes?: string[];
+      targetHeight?: number;
     }
   | {
       type: 'FETCH_7TV_EMOTES';

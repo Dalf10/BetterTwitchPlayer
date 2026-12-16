@@ -63,11 +63,14 @@ export const PLAYER_STYLES = `
 
 ::slotted(video),
 .btp-video {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: block;
   object-fit: contain;
   background: #000;
+  z-index: 0;
 }
 
 .btp-click-surface {
@@ -1304,6 +1307,161 @@ export const PLAYER_STYLES = `
   height: 15px;
   accent-color: var(--btp-accent);
   cursor: pointer;
+}
+
+/* Unified Gear Settings Popover */
+.btp-gear-popover {
+  min-width: 268px;
+  max-width: 300px;
+  max-height: min(400px, calc(100vh - 120px));
+  padding: 6px;
+}
+
+.btp-gear-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #adadb8;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 4px 6px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 2px;
+}
+
+.btp-gear-back-btn {
+  background: transparent;
+  border: none;
+  color: #efeff1;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  flex: 0 0 auto;
+}
+
+.btp-gear-back-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.btp-gear-back-btn svg {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+
+.btp-gear-row {
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 8px 9px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: #efeff1;
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.12s ease;
+}
+
+.btp-gear-row:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.btp-gear-row-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.btp-gear-row-left svg {
+  width: 16px;
+  height: 16px;
+  fill: #adadb8;
+  flex: 0 0 auto;
+}
+
+.btp-gear-row:hover .btp-gear-row-left svg {
+  fill: #efeff1;
+}
+
+.btp-gear-row-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #adadb8;
+  font-size: 11.5px;
+  font-weight: 600;
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.btp-gear-row-right.btp-accent-val {
+  color: var(--btp-accent);
+}
+
+.btp-gear-row-right svg {
+  width: 15px;
+  height: 15px;
+  fill: currentColor;
+  opacity: 0.75;
+}
+
+.btp-gear-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+  margin: 3px 4px;
+}
+
+/* Picture-in-Picture active placeholder banner */
+.btp-pip-banner {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: rgba(10, 10, 14, 0.78);
+  color: #dedee3;
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.btp-pip-banner.btp-visible {
+  display: flex;
+}
+
+.btp-pip-banner-btn {
+  pointer-events: auto;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btp-pip-banner-btn:hover {
+  background: var(--btp-accent);
+  border-color: var(--btp-accent);
 }
 
 @media (max-width: 680px) {

@@ -105,6 +105,22 @@ export class DvrRingBuffer {
   }
 
   /**
+   * Return the number of cached segments in O(1) without cloning the array.
+   */
+  hasSegments(): boolean {
+    return this.segments.length > 0;
+  }
+
+  /**
+   * Return the latest cached segment in O(1) without cloning the array.
+   */
+  getLast(): SegmentEntry | null {
+    return this.segments.length > 0
+      ? this.segments[this.segments.length - 1]
+      : null;
+  }
+
+  /**
    * Return the epoch millisecond range [startMs, endMs] covered by the buffer,
    * or null if no segments are cached.
    */

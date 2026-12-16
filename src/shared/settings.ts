@@ -82,6 +82,11 @@ export function sanitizeSettings(raw: unknown): PlayerSettings {
         ? input.preferredQuality
         : DEFAULT_SETTINGS.preferredQuality,
     volume: clampNumber(input.volume, DEFAULT_SETTINGS.volume, 0, 1),
+    volumeBoost: clampNumber(input.volumeBoost, DEFAULT_SETTINGS.volumeBoost, 1, 3),
+    audioCompressor:
+      typeof input.audioCompressor === 'boolean'
+        ? input.audioCompressor
+        : DEFAULT_SETTINGS.audioCompressor,
     muted: typeof input.muted === 'boolean' ? input.muted : DEFAULT_SETTINGS.muted,
     showStats:
       typeof input.showStats === 'boolean' ? input.showStats : DEFAULT_SETTINGS.showStats,

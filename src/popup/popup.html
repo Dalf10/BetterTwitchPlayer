@@ -101,6 +101,61 @@
 
         <section class="card">
           <div class="section-header">
+            <h2 class="section-title">Qualità &amp; Audio</h2>
+            <span class="section-hint">Predefiniti</span>
+          </div>
+
+          <div class="chat-form">
+            <label class="field-row" for="preferred-quality-select">
+              <span class="field-label-row">
+                <span class="field-label">Qualità video preferita</span>
+              </span>
+              <select id="preferred-quality-select" class="popup-select">
+                <option value="auto">Automatica (Adattiva)</option>
+                <option value="source">Source / Massima (2K • 1080p60)</option>
+                <option value="1440p">1440p (2K)</option>
+                <option value="1080p">1080p</option>
+                <option value="720p">720p</option>
+                <option value="480p">480p</option>
+                <option value="360p">360p</option>
+                <option value="160p">160p</option>
+              </select>
+            </label>
+
+            <label class="field-row" for="volume-boost-range">
+              <span class="field-label-row">
+                <span class="field-label">Volume Boost</span>
+                <span id="volume-boost-value" class="field-value">100%</span>
+              </span>
+              <input
+                id="volume-boost-range"
+                class="popup-range"
+                type="range"
+                min="100"
+                max="300"
+                step="10"
+              />
+            </label>
+
+            <div class="divider"></div>
+
+            <label class="toggle-row" for="audio-compressor-toggle">
+              <span class="toggle-copy">
+                <span class="toggle-title">Compressore Audio (Normalizzatore)</span>
+                <span class="toggle-desc">
+                  Alza le voci basse e limita urla e picchi improvvisi
+                </span>
+              </span>
+              <span class="switch">
+                <input id="audio-compressor-toggle" type="checkbox" />
+                <span class="slider" aria-hidden="true"></span>
+              </span>
+            </label>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-header">
             <h2 class="section-title">Durata DVR Locale</h2>
             <span id="dvr-ram-badge" class="ram-badge">~225 MB RAM</span>
           </div>
@@ -473,6 +528,7 @@
           <span class="shortcut-chip"><kbd>,/.</kbd> Velocità</span>
           <span class="shortcut-chip"><kbd>F</kbd> Schermo intero</span>
           <span class="shortcut-chip"><kbd>T</kbd> Teatro</span>
+          <span class="shortcut-chip"><kbd>P</kbd> PiP</span>
           <span class="shortcut-chip"><kbd>M</kbd> Muto</span>
           <span class="shortcut-chip"><kbd>C</kbd> Chat</span>
           <span class="shortcut-chip"><kbd>S</kbd> Stats</span>

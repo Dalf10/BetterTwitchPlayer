@@ -409,7 +409,8 @@ export async function fetchBackupLivePlaylist(
   channel: string,
   authToken?: string,
   supportedCodecs?: string,
-  playerTypes: readonly string[] = BACKUP_PLAYER_TYPES
+  playerTypes: readonly string[] = BACKUP_PLAYER_TYPES,
+  targetHeight?: number
 ): Promise<BackupLivePlaylistResult | null> {
   for (const playerType of playerTypes) {
     try {
@@ -419,7 +420,7 @@ export async function fetchBackupLivePlaylist(
         supportedCodecs,
         playerType
       );
-      const variantUrl = pickBestVariantUrl(master.text);
+      const variantUrl = pickBestVariantUrl(master.text, targetHeight);
       if (!variantUrl) {
         continue;
       }

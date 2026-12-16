@@ -52,7 +52,10 @@ Estensione **Manifest V3** per **Google Chrome** e **Opera GX** che sostituisce 
 | `←` / `J` | Indietro di 10 secondi |
 | `→` / `L` | Avanti di 10 secondi |
 | `↑` / `↓` | Volume ±5% |
+| `,` / `.` | Velocità riproduzione |
 | `M` | Muto / Riattiva audio |
+| `C` | Mostra / Nascondi chat su schermo |
+| `P` | Picture-in-Picture persistente |
 | `F` | Schermo intero |
 | `T` | Modalità Teatro |
 | `S` | Mostra / Nascondi statistiche player |

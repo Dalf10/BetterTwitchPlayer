@@ -42,6 +42,16 @@ function getElements() {
       document.querySelectorAll<HTMLInputElement>('input[name="localDvrMinutes"]')
     ),
     dvrRamBadge: document.getElementById('dvr-ram-badge'),
+    preferredQualitySelect: document.getElementById(
+      'preferred-quality-select'
+    ) as HTMLSelectElement | null,
+    volumeBoostRange: document.getElementById(
+      'volume-boost-range'
+    ) as HTMLInputElement | null,
+    volumeBoostValue: document.getElementById('volume-boost-value'),
+    audioCompressorToggle: document.getElementById(
+      'audio-compressor-toggle'
+    ) as HTMLInputElement | null,
     vodRewindToggle: document.getElementById(
       'vod-rewind-toggle'
     ) as HTMLInputElement | null,
@@ -120,6 +130,28 @@ function applySettingsToDom(
 
   if (els.dvrRamBadge) {
     els.dvrRamBadge.textContent = formatEstimatedRam(settings.localDvrMinutes);
+  }
+
+  if (els.preferredQualitySelect) {
+    const targetVal = settings.autoQuality
+      ? 'auto'
+      : settings.preferredQuality.toLowerCase();
+    const hasOption = Array.from(els.preferredQualitySelect.options).some(
+      (opt) => opt.value === targetVal
+    );
+    els.preferredQualitySelect.value = hasOption ? targetVal : 'source';
+  }
+
+  const boostPct = Math.round((settings.volumeBoost ?? 1) * 100);
+  if (els.volumeBoostRange) {
+    els.volumeBoostRange.value = String(boostPct);
+  }
+  if (els.volumeBoostValue) {
+    els.volumeBoostValue.textContent = `${boostPct}%`;
+  }
+
+  if (els.audioCompressorToggle) {
+    els.audioCompressorToggle.checked = Boolean(settings.audioCompressor);
   }
 
   if (els.vodRewindToggle) {
@@ -287,6 +319,28 @@ async function initPopup(): Promise<void> {
       }
     });
   }
+
+  els.preferredQualitySelect?.addEventListener('change', (event) => {
+    const target = event.currentTarget as HTMLSelectElement;
+    const val = target.value;
+    if (val === 'auto') {
+      void persistUpdate({ autoQuality: true });
+    } else {
+      void persistUpdate({ autoQuality: false, preferredQuality: val });
+    }
+  });
+
+  bindRange(
+    els.volumeBoostRange,
+    els.volumeBoostValue,
+    (v) => `${Math.round(v)}%`,
+    (v) => ({ volumeBoost: Math.round(v) / 100 })
+  );
+
+  els.audioCompressorToggle?.addEventListener('change', (event) => {
+    const target = event.currentTarget as HTMLInputElement;
+    void persistUpdate({ audioCompressor: target.checked });
+  });
 
   els.vodRewindToggle?.addEventListener('change', (event) => {
     const target = event.currentTarget as HTMLInputElement;

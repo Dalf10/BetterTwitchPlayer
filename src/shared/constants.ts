@@ -223,6 +223,8 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   autoQuality: true,
   preferredQuality: 'source',
   volume: 0.8,
+  volumeBoost: 1,
+  audioCompressor: false,
   muted: false,
   showStats: false,
   chatOverlayStyle: 'off',
