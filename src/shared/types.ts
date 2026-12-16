@@ -62,6 +62,7 @@ export interface VodChatComment {
 }
 
 export type TimelinePreviewFrame =
+  | { kind: 'loading' }
   | { kind: 'image'; url: string }
   | {
       kind: 'sprite';

@@ -67,7 +67,10 @@ const SNAPSHOT_WIDTH = 160;
 const SNAPSHOT_HEIGHT = 90;
 
 const VOD_SCRUB_BUCKET_SECONDS = 10;
-const VOD_SCRUB_DEBOUNCE_MS = 120;
+const VOD_SCRUB_DEBOUNCE_MS = 45;
+const VOD_SCRUB_LEADING_COOLDOWN_MS = 180;
+const VOD_SCRUB_PREWARM_DELAY_MS = 2000;
+const VOD_SCRUB_IDLE_STOP_MS = 350;
 const VOD_SCRUB_TIMEOUT_MS = 3500;
 const VOD_SCRUB_CACHE_LIMIT = 150;
 
@@ -542,18 +545,45 @@ export class VodFrameScrubber {
   private video: HTMLVideoElement | null = null;
   private hls: Hls | null = null;
   private canvas: HTMLCanvasElement | null = null;
+  private prewarmTimer: ReturnType<typeof setTimeout> | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private idleStopTimer: ReturnType<typeof setTimeout> | null = null;
   private timeoutTimer: ReturnType<typeof setTimeout> | null = null;
   private manifestReady = false;
+  private loadingActive = false;
   private pendingBucket: number | null = null;
   private inFlightBucket: number | null = null;
   private inFlightTargetSec = 0;
+  private lastLoadAtMs = 0;
   private reseekAttempted = false;
   private pendingOnReady: (() => void) | null = null;
   private destroyed = false;
 
   constructor(variantUrl: string) {
     this.variantUrl = variantUrl;
+  }
+
+  /**
+   * Pre-loads only the lightweight media playlist (no video segments) after a
+   * short delay so the first hover preview skips manifest fetch/parse latency.
+   */
+  public prewarm(delayMs = VOD_SCRUB_PREWARM_DELAY_MS): void {
+    if (
+      this.destroyed ||
+      this.hls ||
+      this.prewarmTimer !== null ||
+      typeof document === 'undefined' ||
+      typeof Hls === 'undefined' ||
+      !Hls.isSupported()
+    ) {
+      return;
+    }
+    this.prewarmTimer = setTimeout(() => {
+      this.prewarmTimer = null;
+      if (!this.destroyed && !this.hls) {
+        this.ensureHlsInitialized();
+      }
+    }, Math.max(0, delayMs));
   }
 
   public getCached(offsetSeconds: number): string | null {
@@ -582,40 +612,59 @@ export class VodFrameScrubber {
     return bestUrl;
   }
 
-  public requestFrame(offsetSeconds: number, onReady: () => void): void {
+  public requestFrame(offsetSeconds: number, onReady: () => void): boolean {
     if (
       this.destroyed ||
       typeof document === 'undefined' ||
       typeof Hls === 'undefined' ||
       !Hls.isSupported()
     ) {
-      return;
+      return false;
     }
 
     const bucket = Math.max(0, Math.floor(offsetSeconds / VOD_SCRUB_BUCKET_SECONDS));
     if (this.cache.has(bucket)) {
-      return;
+      return true;
     }
 
     this.pendingOnReady = onReady;
     if (this.inFlightBucket === bucket) {
-      return;
+      return true;
     }
 
     if (this.debounceTimer !== null) {
       clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
     }
+
+    // Leading-edge trigger: when idle, start immediately on the first hover
+    // instead of waiting for the debounce window.
+    const now = Date.now();
+    if (
+      this.inFlightBucket === null &&
+      now - this.lastLoadAtMs >= VOD_SCRUB_LEADING_COOLDOWN_MS
+    ) {
+      this.loadBucketFrame(bucket);
+      return true;
+    }
+
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
       if (!this.destroyed) {
         this.loadBucketFrame(bucket);
       }
     }, VOD_SCRUB_DEBOUNCE_MS);
+    return true;
   }
 
   private ensureHlsInitialized(): void {
     if (this.hls || this.destroyed) {
       return;
+    }
+
+    if (this.prewarmTimer !== null) {
+      clearTimeout(this.prewarmTimer);
+      this.prewarmTimer = null;
     }
 
     const video = document.createElement('video');
@@ -639,9 +688,12 @@ export class VodFrameScrubber {
       enableWorker: true,
       autoStartLoad: false,
       lowLatencyMode: false,
+      progressive: true,
       maxBufferLength: 2,
       maxMaxBufferLength: 4,
-      backBufferLength: 0,
+      // Keep a small 160p back-buffer (~1.5 MB) so scrubbing across nearby
+      // timestamps hits the already-buffered range without re-downloading.
+      backBufferLength: 60,
     });
 
     hls.on(Hls.Events.MANIFEST_PARSED, this.handleManifestParsed);
@@ -693,6 +745,36 @@ export class VodFrameScrubber {
     return Math.max(0, targetSec);
   }
 
+  private isTimeBuffered(seconds: number): boolean {
+    if (!this.video) {
+      return false;
+    }
+    const buffered = this.video.buffered;
+    for (let i = 0; i < buffered.length; i++) {
+      if (seconds >= buffered.start(i) - 0.25 && seconds <= buffered.end(i) + 0.25) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private scheduleIdleStopLoad(): void {
+    if (this.idleStopTimer !== null) {
+      clearTimeout(this.idleStopTimer);
+    }
+    this.idleStopTimer = setTimeout(() => {
+      this.idleStopTimer = null;
+      if (!this.destroyed && this.inFlightBucket === null) {
+        this.loadingActive = false;
+        try {
+          this.hls?.stopLoad();
+        } catch {
+          // Ignore stopLoad errors.
+        }
+      }
+    }, VOD_SCRUB_IDLE_STOP_MS);
+  }
+
   private loadBucketFrame(bucket: number): void {
     if (this.destroyed || this.cache.has(bucket)) {
       return;
@@ -710,6 +792,10 @@ export class VodFrameScrubber {
       return;
     }
 
+    if (this.idleStopTimer !== null) {
+      clearTimeout(this.idleStopTimer);
+      this.idleStopTimer = null;
+    }
     if (this.timeoutTimer !== null) {
       clearTimeout(this.timeoutTimer);
       this.timeoutTimer = null;
@@ -718,11 +804,23 @@ export class VodFrameScrubber {
     const targetSec = this.clampTargetSeconds(bucket * VOD_SCRUB_BUCKET_SECONDS);
     this.inFlightBucket = bucket;
     this.inFlightTargetSec = targetSec;
+    this.lastLoadAtMs = Date.now();
     this.reseekAttempted = false;
     try {
-      this.hls.startLoad(targetSec);
-      if (this.video.readyState >= 1) {
+      const alreadyBuffered =
+        this.video.readyState >= 1 && this.isTimeBuffered(targetSec);
+      if (alreadyBuffered) {
         this.video.currentTime = targetSec;
+      } else if (this.loadingActive && this.video.readyState >= 1) {
+        // When the loader is already warm, seeking directly lets hls.js's
+        // onMediaSeeking redirect the fragment load without resetting the transmuxer.
+        this.video.currentTime = targetSec;
+      } else {
+        this.loadingActive = true;
+        this.hls.startLoad(targetSec);
+        if (this.video.readyState >= 1) {
+          this.video.currentTime = targetSec;
+        }
       }
     } catch {
       this.inFlightBucket = null;
@@ -733,11 +831,7 @@ export class VodFrameScrubber {
       this.timeoutTimer = null;
       if (this.inFlightBucket === bucket) {
         this.inFlightBucket = null;
-        try {
-          this.hls?.stopLoad();
-        } catch {
-          // Ignore stopLoad errors.
-        }
+        this.scheduleIdleStopLoad();
         if (this.pendingBucket !== null && !this.destroyed) {
           const nextBucket = this.pendingBucket;
           this.pendingBucket = null;
@@ -806,11 +900,7 @@ export class VodFrameScrubber {
         clearTimeout(this.timeoutTimer);
         this.timeoutTimer = null;
       }
-      try {
-        this.hls?.stopLoad();
-      } catch {
-        // Ignore stopLoad errors.
-      }
+      this.scheduleIdleStopLoad();
       this.pendingOnReady?.();
 
       if (this.pendingBucket !== null && !this.destroyed) {
@@ -829,9 +919,17 @@ export class VodFrameScrubber {
     }
     this.destroyed = true;
 
+    if (this.prewarmTimer !== null) {
+      clearTimeout(this.prewarmTimer);
+      this.prewarmTimer = null;
+    }
     if (this.debounceTimer !== null) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
+    }
+    if (this.idleStopTimer !== null) {
+      clearTimeout(this.idleStopTimer);
+      this.idleStopTimer = null;
     }
     if (this.timeoutTimer !== null) {
       clearTimeout(this.timeoutTimer);
@@ -856,6 +954,7 @@ export class VodFrameScrubber {
     this.inFlightBucket = null;
     this.pendingBucket = null;
     this.manifestReady = false;
+    this.loadingActive = false;
   }
 }
 
@@ -888,12 +987,13 @@ export class TimelinePreviewProvider {
     this.vodScrubber?.destroy();
     this.vodScrubber = null;
 
-    if (!masterText) {
+    if (!masterText || this.storyboard) {
       return;
     }
     const variantUrl = pickLowestVideoVariantUrl(masterText);
     if (variantUrl) {
       this.vodScrubber = new VodFrameScrubber(variantUrl);
+      this.vodScrubber.prewarm();
     }
   }
 
@@ -977,12 +1077,15 @@ export class TimelinePreviewProvider {
         if (cached) {
           return { kind: 'image', url: cached };
         }
-        this.vodScrubber.requestFrame(offsetSeconds, () => {
+        const requested = this.vodScrubber.requestFrame(offsetSeconds, () => {
           this.onFrameReady?.();
         });
         const neighbor = this.vodScrubber.getNearestCached(offsetSeconds, 2);
         if (neighbor) {
           return { kind: 'image', url: neighbor };
+        }
+        if (requested) {
+          return { kind: 'loading' };
         }
       }
     }

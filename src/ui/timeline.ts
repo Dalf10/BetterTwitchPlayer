@@ -242,7 +242,7 @@ export class HybridTimeline {
   ): void {
     this.previewResolver = resolver;
     if (!resolver) {
-      this.tooltipPreviewEl.classList.remove('btp-visible');
+      this.tooltipPreviewEl.classList.remove('btp-visible', 'btp-loading');
       this.tooltipPreviewEl.style.backgroundImage = '';
     }
   }
@@ -264,11 +264,18 @@ export class HybridTimeline {
   private updateTooltipPreview(hoverEpochMs: number): void {
     const frame = this.previewResolver?.(hoverEpochMs, this.state) ?? null;
     if (!frame) {
-      this.tooltipPreviewEl.classList.remove('btp-visible');
+      this.tooltipPreviewEl.classList.remove('btp-visible', 'btp-loading');
       this.tooltipPreviewEl.style.backgroundImage = '';
       return;
     }
 
+    if (frame.kind === 'loading') {
+      this.tooltipPreviewEl.style.backgroundImage = '';
+      this.tooltipPreviewEl.classList.add('btp-visible', 'btp-loading');
+      return;
+    }
+
+    this.tooltipPreviewEl.classList.remove('btp-loading');
     this.tooltipPreviewEl.style.backgroundImage = `url("${frame.url.replace(/"/g, '\\"')}")`;
     if (frame.kind === 'image') {
       this.tooltipPreviewEl.style.backgroundSize = 'cover';

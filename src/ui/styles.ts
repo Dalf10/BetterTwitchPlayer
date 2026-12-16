@@ -852,6 +852,26 @@ export const PLAYER_STYLES = `
   display: block;
 }
 
+.btp-tooltip-preview.btp-loading {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.05) 25%,
+    rgba(255, 255, 255, 0.13) 50%,
+    rgba(255, 255, 255, 0.05) 75%
+  );
+  background-size: 200% 100%;
+  animation: btp-preview-shimmer 1.1s linear infinite;
+}
+
+@keyframes btp-preview-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
 .btp-tooltip-row {
   display: flex;
   align-items: center;
