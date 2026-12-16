@@ -599,7 +599,7 @@ export class HlsDvrEngine {
   private adSwapActive = false;
   private adSwapRecoveryCount = 0;
   private lastAdSwapAtMs = 0;
-  /** Web App only: the extension never enables it, so its behavior is unchanged. */
+  /** Web App only: accommodations the extension does not need. */
   private webMode = false;
   private backupVariantUrl: string | null = null;
   private backupFetchPromise: Promise<BackupLivePlaylistResult | null> | null = null;
@@ -731,7 +731,7 @@ export class HlsDvrEngine {
     }, 60_000);
   }
 
-  /** Enables Web App-only behaviors (ad end detection, countdown events). */
+  /** Enables Web App-only behaviors (startup playback retry with muted fallback). */
   enableWebMode(): void {
     this.webMode = true;
   }
@@ -1779,10 +1779,7 @@ export class HlsDvrEngine {
 
           if (engine.mode === 'live' && isMediaPlaylist) {
             const playlistText = response.data as string;
-            const adInPlaylist = engine.webMode
-              ? hasActiveStitchedAd(playlistText)
-              : hasStitchedAd(playlistText);
-            if (engine.settings.adSwapEnabled && adInPlaylist) {
+            if (engine.settings.adSwapEnabled && hasActiveStitchedAd(playlistText)) {
               void engine.resolveBackupPlaylist().then((clean) => {
                 if (this.localAborted || this.localDestroyed || engine.destroyed) {
                   return;
@@ -1790,9 +1787,7 @@ export class HlsDvrEngine {
                 if (clean) {
                   engine.lastAdSwapAtMs = Date.now();
                   engine.setAdSwapActive(true);
-                  if (engine.webMode) {
-                    engine.emit('adSwapEnd', getStitchedAdEndMs(playlistText));
-                  }
+                  engine.emit('adSwapEnd', getStitchedAdEndMs(playlistText));
                 } else {
                   engine.setAdSwapActive(false);
                 }

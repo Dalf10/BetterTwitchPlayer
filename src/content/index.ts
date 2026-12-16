@@ -926,6 +926,9 @@ class BetterTwitchController {
       engine.on('adSwap', (active) => {
         ui.setAdSwapActive(Boolean(active));
       }),
+      engine.on('adSwapEnd', (endsAtMs) => {
+        ui.setAdSwapEndsAt(typeof endsAtMs === 'number' ? endsAtMs : null);
+      }),
     ];
 
     this.uiRefreshTimer = window.setInterval(() => {

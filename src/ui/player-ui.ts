@@ -1801,7 +1801,7 @@ export class PlayerUI {
     }
   }
 
-  /** Web App only: shows a countdown to the end of the current ad break. */
+  /** Shows a countdown to the end of the current ad break. */
   public setAdSwapEndsAt(endsAtMs: number | null): void {
     if (this.destroyed) {
       return;
