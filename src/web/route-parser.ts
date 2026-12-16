@@ -188,3 +188,15 @@ export function parseDirectory(path: string) {
   const match = /^\/directory(?:\/category\/(\d{1,20}))?\/?$/i.exec(path);
   return match ? { gameId: match[1] || null } : null;
 }
+
+export function profilePath(channel: string): string {
+  return `/${encodeURIComponent(channel.trim().toLowerCase())}/about`;
+}
+
+export function parseProfilePath(path: string): { channel: string } | null {
+  const match = /^\/([a-z0-9_]{2,25})\/(?:about|videos|clips|profile)\/?$/i.exec(path);
+  if (!match) return null;
+  const candidate = match[1].toLowerCase();
+  if (WEB_RESERVED_SEGMENTS.has(candidate)) return null;
+  return { channel: candidate };
+}

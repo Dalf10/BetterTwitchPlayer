@@ -120,6 +120,28 @@
   font-size: 13.5px;
 }
 
+.btp-dir-hero-viewers {
+  width: fit-content;
+  margin-top: 2px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #ff325820;
+  color: #ff8aa0;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.btp-dir-live-heading {
+  font: 700 15px/1.2 var(--display, system-ui);
+  color: #f3f1fc;
+}
+
+.btp-category-viewers {
+  font-size: 12px;
+  color: #a9a4bf;
+  font-weight: 500;
+}
+
 .btp-dir-controls {
   display: flex;
   flex-wrap: wrap;

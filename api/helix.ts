@@ -89,13 +89,57 @@ function normalizeStream(raw: HelixStreamRaw) {
   };
 }
 
-function normalizeGame(raw: HelixGameRaw) {
+function normalizeGame(raw: HelixGameRaw, viewerCount?: number) {
   return {
     id: raw.id,
     name: raw.name,
     boxArtUrl: formatThumbnailUrl(raw.box_art_url, 285, 380),
     igdbId: raw.igdb_id ?? '',
+    ...(typeof viewerCount === 'number' && Number.isFinite(viewerCount)
+      ? { viewerCount }
+      : {}),
   };
+}
+
+async function fetchCategoryViewers(ids: string[]): Promise<Map<string, number>> {
+  const unique = [...new Set(ids.filter((id) => /^\d+$/.test(id)))].slice(0, 40);
+  const counts = new Map<string, number>();
+  if (unique.length === 0) {
+    return counts;
+  }
+  const varDefs = unique.map((_, idx) => `$id${idx}:ID!`).join(',');
+  const fields = unique.map((_, idx) => `g${idx}:game(id:$id${idx}){id viewersCount}`).join(' ');
+  const variables = Object.fromEntries(unique.map((id, idx) => [`id${idx}`, id]));
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const response = await fetch('https://gql.twitch.tv/gql', {
+      method: 'POST',
+      headers: {
+        'Client-ID': 'kimne78kx3ncx6brgo4mv6wki5h1ko',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        query: `query(${varDefs}){${fields}}`,
+        variables,
+      }),
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+    if (!response.ok) {
+      return counts;
+    }
+    const payload = (await response.json()) as {
+      data?: Record<string, { id?: string; viewersCount?: number | null } | null>;
+    };
+    for (const node of Object.values(payload.data ?? {})) {
+      if (node?.id && typeof node.viewersCount === 'number' && Number.isFinite(node.viewersCount)) {
+        counts.set(node.id, node.viewersCount);
+      }
+    }
+  } catch {
+    // Non-fatal: categories still render without viewer counts if GQL fails.
+  }
+  return counts;
 }
 
 function normalizeSearchChannel(raw: HelixSearchChannelRaw) {
@@ -269,9 +313,12 @@ export default async function handler(
           return;
         }
         const token = await resolveBestToken(req, res);
-        const result = await helixGet<HelixListResponse<HelixGameRaw>>('/games',{id},token);
+        const [result, viewers] = await Promise.all([
+          helixGet<HelixListResponse<HelixGameRaw>>('/games',{id},token),
+          fetchCategoryViewers([id]),
+        ]);
         const game = result.data?.[0];
-        res.status(200).json({game:game ? normalizeGame(game) : null});
+        res.status(200).json({game:game ? normalizeGame(game, viewers.get(game.id)) : null});
         return;
       }
 
@@ -289,8 +336,10 @@ export default async function handler(
           { first, query, after:getQueryParam(req,'after') || undefined },
           token
         );
+        const rawGames = result.data ?? [];
+        const viewers = await fetchCategoryViewers(rawGames.map((g) => g.id));
         res.status(200).json({
-          games: (result.data ?? []).map(normalizeGame),
+          games: rawGames.map((g) => normalizeGame(g, viewers.get(g.id))),
           cursor:result.pagination?.cursor,
         });
         return;
@@ -317,17 +366,23 @@ export default async function handler(
           ),
         ]);
         const channels = (channelsRes.data ?? []).map(normalizeSearchChannel);
+        const rawCategories = categoriesRes.data ?? [];
         const ids = channels.filter(ch => ch.isLive).map(ch => ch.id);
-        const live = ids.length ? await helixGet<HelixListResponse<HelixStreamRaw>>(
-          '/streams', {user_id:ids, first:String(ids.length)}, token
-        ).catch(() => null) : null;
+        const [live, categoryViewers] = await Promise.all([
+          ids.length ? helixGet<HelixListResponse<HelixStreamRaw>>(
+            '/streams', {user_id:ids, first:String(ids.length)}, token
+          ).catch(() => null) : null,
+          !preview && rawCategories.length
+            ? fetchCategoryViewers(rawCategories.map((c) => c.id))
+            : Promise.resolve(new Map<string, number>()),
+        ]);
         const streams = new Map(live?.data?.map(s => [s.user_id,normalizeStream(s)]));
         res.status(200).json({
           channels: channels.map(ch => {
             const stream = streams.get(ch.id);
             return {...ch, viewerCount:stream?.viewerCount, previewUrl:stream?.thumbnailUrl};
           }),
-          categories: (categoriesRes.data ?? []).map(normalizeGame),
+          categories: rawCategories.map((c) => normalizeGame(c, categoryViewers.get(c.id))),
         });
         return;
       }

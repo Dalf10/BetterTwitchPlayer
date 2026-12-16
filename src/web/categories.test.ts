@@ -11,9 +11,9 @@ import type { HelixGameItem, HelixVideoItem } from './twitch-client';
 
 function makeGames(): HelixGameItem[] {
   return [
-    { id: '1', name: 'Valorant', boxArtUrl: 'https://img/val.jpg', igdbId: '' },
-    { id: '2', name: 'Just Chatting', boxArtUrl: 'https://img/jc.jpg', igdbId: '' },
-    { id: '3', name: 'Elden Ring', boxArtUrl: 'https://img/er.jpg', igdbId: '' },
+    { id: '1', name: 'Valorant', boxArtUrl: 'https://img/val.jpg', igdbId: '', viewerCount: 55000 },
+    { id: '2', name: 'Just Chatting', boxArtUrl: 'https://img/jc.jpg', igdbId: '', viewerCount: 320000 },
+    { id: '3', name: 'Elden Ring', boxArtUrl: 'https://img/er.jpg', igdbId: '', viewerCount: 18500 },
   ];
 }
 
@@ -55,7 +55,7 @@ describe('categories directory helpers & component', () => {
     document.body.replaceChildren();
   });
 
-  it('parses Helix durations, filters and sorts games and videos', () => {
+  it('parses Helix durations, filters and sorts games (including viewers-desc) and videos', () => {
     expect(parseDurationToSeconds('2h15m10s')).toBe(8110);
     expect(parseDurationToSeconds('45s')).toBe(45);
     expect(parseDurationToSeconds('')).toBe(0);
@@ -63,6 +63,7 @@ describe('categories directory helpers & component', () => {
     const games = makeGames();
     expect(filterGames(games, '  elDen ').map((g) => g.id)).toEqual(['3']);
     expect(sortGames(games, 'popular').map((g) => g.id)).toEqual(['1', '2', '3']);
+    expect(sortGames(games, 'viewers-desc').map((g) => g.id)).toEqual(['2', '1', '3']);
     expect(sortGames(games, 'name-asc').map((g) => g.name)).toEqual([
       'Elden Ring',
       'Just Chatting',
@@ -80,35 +81,28 @@ describe('categories directory helpers & component', () => {
     expect(sortCategoryVideos(videos, 'duration-asc').map((v) => v.id)).toEqual(['v1', 'v2']);
   });
 
-  it('renders category detail tabs (Live, VOD, Highlight, Clip) and fetches media sections', async () => {
-    const fetchMock = vi.fn<typeof fetch>(async (input) => {
-      const url = String(input);
-      if (url.includes('action=top-streams')) {
-        return new Response(
-          JSON.stringify({
-            streams: [
-              {
-                id: 's1',
-                userId: '99',
-                userLogin: 'dario',
-                userName: 'Dario',
-                gameId: '509658',
-                gameName: 'Just Chatting',
-                title: 'Live in category',
-                viewerCount: 2500,
-                startedAt: '2026-01-01T12:00:00Z',
-                language: 'it',
-                thumbnailUrl: 'https://img/live.jpg',
-              },
-            ],
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
-      return new Response(JSON.stringify({ videos: makeVideos() }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
+  it('renders category detail with ONLY live channels and current viewer count', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => {
+      return new Response(
+        JSON.stringify({
+          streams: [
+            {
+              id: 's1',
+              userId: '99',
+              userLogin: 'dario',
+              userName: 'Dario',
+              gameId: '2',
+              gameName: 'Just Chatting',
+              title: 'Live in category',
+              viewerCount: 2500,
+              startedAt: '2026-01-01T12:00:00Z',
+              language: 'it',
+              thumbnailUrl: 'https://img/live.jpg',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -127,12 +121,6 @@ describe('categories directory helpers & component', () => {
         el.dataset.game = g.id;
         return el;
       },
-      video: (v, isClip) => {
-        const el = document.createElement('div');
-        el.dataset.video = v.id;
-        el.dataset.clip = String(Boolean(isClip));
-        return el;
-      },
       close: vi.fn(),
       status: (text) => statuses.push(text),
     });
@@ -141,14 +129,8 @@ describe('categories directory helpers & component', () => {
       expect(host.querySelector('[data-stream="dario"]')).not.toBeNull();
     });
 
-    const clipTab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
-      (btn) => btn.textContent === 'Clip'
-    )!;
-    clipTab.click();
-
-    await vi.waitFor(() => {
-      expect(host.querySelector('[data-video="v1"][data-clip="true"]')).not.toBeNull();
-    });
+    expect(host.querySelector('.btp-dir-hero-viewers')?.textContent).toBe('320K spettatori');
+    expect(host.querySelectorAll('[role="tab"]')).toHaveLength(0);
     expect(statuses.at(-1)).toBeNull();
     cleanup();
   });

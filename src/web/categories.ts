@@ -1,7 +1,6 @@
 import { ordered } from './search-order';
 import { button } from './shell';
 import {
-  fetchMedia,
   fetchTopGamesPage,
   fetchTopStreamsPage,
   type HelixGameItem,
@@ -9,14 +8,13 @@ import {
   type HelixVideoItem,
 } from './twitch-client';
 
-export type CategoryListOrder = 'popular' | 'name-asc' | 'name-desc';
-export type CategoryMediaTab = 'live' | 'archive' | 'highlight' | 'clips';
+export type CategoryListOrder = 'popular' | 'viewers-desc' | 'name-asc' | 'name-desc';
 export type CategoryMediaSort = 'time' | 'views' | 'trending' | 'duration-desc' | 'duration-asc';
 
 export interface DirectoryHooks {
   stream: (stream: HelixStreamItem) => HTMLElement;
   game: (game: HelixGameItem) => HTMLElement;
-  video: (video: HelixVideoItem, clip?: boolean) => HTMLElement;
+  video?: (video: HelixVideoItem, clip?: boolean) => HTMLElement;
   close: () => void;
   status: (text: string | null, error?: boolean) => void;
 }
@@ -38,6 +36,9 @@ export function parseDurationToSeconds(raw: string): number {
 
 export function sortGames(games: HelixGameItem[], order: CategoryListOrder): HelixGameItem[] {
   if (order === 'popular') return [...games];
+  if (order === 'viewers-desc') {
+    return [...games].sort((a, b) => (b.viewerCount ?? -1) - (a.viewerCount ?? -1));
+  }
   return [...games].sort((a, b) => {
     const cmp = a.name.localeCompare(b.name, 'it', { sensitivity: 'base' });
     return order === 'name-desc' ? -cmp : cmp;
@@ -88,6 +89,19 @@ function makeSelect(
   }
   select.addEventListener('change', () => onChange(select.value));
   return select;
+}
+
+function formatCategoryViewers(count: number): string {
+  if (count >= 1_000_000) {
+    return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, '')}M spettatori`;
+  }
+  if (count >= 10_000) {
+    return `${Math.round(count / 1000)}K spettatori`;
+  }
+  if (count >= 1000) {
+    return `${(count / 1000).toFixed(1).replace(/\.0$/, '')}K spettatori`;
+  }
+  return `${Math.max(0, Math.floor(count)).toLocaleString('it-IT')} spettatori`;
 }
 
 export function mountDirectory(
@@ -151,6 +165,7 @@ function mountGamesDirectory(
     'Ordina categorie',
     [
       ['popular', 'Popolarità Twitch'],
+      ['viewers-desc', 'Più spettatori'],
       ['name-asc', 'Nome A–Z'],
       ['name-desc', 'Nome Z–A'],
     ],
@@ -253,13 +268,9 @@ function mountCategoryDetail(
   isDisposed: () => boolean,
   nextSignal: () => AbortSignal
 ): void {
-  let activeTab: CategoryMediaTab = 'live';
   let liveLanguage = '';
   let liveOrder = 'default';
-  let mediaSort: CategoryMediaSort = 'time';
-  let mediaPeriod = 'all';
   let liveItems: HelixStreamItem[] = [];
-  let mediaItems: HelixVideoItem[] = [];
   let cursor: string | undefined;
   let requestSeq = 0;
 
@@ -283,44 +294,31 @@ function mountCategoryDetail(
   const heroText = document.createElement('div');
   heroText.className = 'btp-dir-hero-copy';
   const eyebrow = document.createElement('small');
-  eyebrow.textContent = 'Categoria Twitch';
+  eyebrow.textContent = 'Categoria Twitch · Solo canali live';
   const title = document.createElement('h2');
   title.textContent = category.name || `Categoria ${category.id}`;
-  const subtitle = document.createElement('p');
-  subtitle.textContent = 'Esplora dirette live, VOD, highlight e clip della categoria.';
-  heroText.append(eyebrow, title, subtitle);
+  heroText.append(eyebrow, title);
+
+  if (typeof category.viewerCount === 'number' && Number.isFinite(category.viewerCount)) {
+    const viewerBadge = document.createElement('span');
+    viewerBadge.className = 'btp-dir-hero-viewers';
+    viewerBadge.textContent = formatCategoryViewers(category.viewerCount);
+    heroText.appendChild(viewerBadge);
+  } else {
+    const subtitle = document.createElement('p');
+    subtitle.textContent = 'Canali attualmente in diretta in questa categoria.';
+    heroText.appendChild(subtitle);
+  }
+
   heroMain.append(heroText);
   hero.append(backBtn, heroMain);
 
   const controls = document.createElement('div');
   controls.className = 'btp-dir-controls';
 
-  const tabBar = document.createElement('div');
-  tabBar.className = 'btp-dir-tabs';
-  tabBar.setAttribute('role', 'tablist');
-
-  const tabs: Array<[CategoryMediaTab, string]> = [
-    ['live', 'In diretta'],
-    ['archive', 'VOD'],
-    ['highlight', 'Highlight'],
-    ['clips', 'Clip'],
-  ];
-
-  const tabButtons = new Map<CategoryMediaTab, HTMLButtonElement>();
-  for (const [key, label] of tabs) {
-    const btn = button(label, () => {
-      if (activeTab === key) return;
-      activeTab = key;
-      if (activeTab === 'clips' && mediaSort === 'trending') {
-        mediaSort = 'views';
-      }
-      syncControls();
-      void loadTab();
-    });
-    btn.setAttribute('role', 'tab');
-    tabButtons.set(key, btn);
-    tabBar.appendChild(btn);
-  }
+  const liveHeading = document.createElement('span');
+  liveHeading.className = 'btp-dir-live-heading';
+  liveHeading.textContent = 'Canali in diretta';
 
   const filtersWrap = document.createElement('div');
   filtersWrap.className = 'btp-dir-filters';
@@ -338,7 +336,7 @@ function mountCategoryDetail(
     liveLanguage,
     (value) => {
       liveLanguage = value;
-      void loadTab();
+      void loadStreams();
     }
   );
 
@@ -359,54 +357,16 @@ function mountCategoryDetail(
     }
   );
 
-  const mediaSortSelect = makeSelect(
-    'Ordina contenuti',
-    [
-      ['time', 'Più recenti'],
-      ['views', 'Più visti'],
-      ['trending', 'In tendenza'],
-      ['duration-desc', 'Durata maggiore'],
-      ['duration-asc', 'Durata minore'],
-    ],
-    mediaSort,
-    (value) => {
-      const next = value as CategoryMediaSort;
-      const prevServerOrder = mediaSort === 'views' || mediaSort === 'trending' ? mediaSort : 'time';
-      const nextServerOrder = next === 'views' || next === 'trending' ? next : 'time';
-      mediaSort = next;
-      if (prevServerOrder !== nextServerOrder && activeTab !== 'clips') {
-        void loadTab();
-      } else {
-        renderResults();
-      }
-    }
-  );
-
-  const mediaPeriodSelect = makeSelect(
-    'Periodo',
-    [
-      ['all', 'Sempre'],
-      ['1', 'Ultime 24h'],
-      ['7', 'Ultimi 7 giorni'],
-      ['30', 'Ultimi 30 giorni'],
-    ],
-    mediaPeriod,
-    (value) => {
-      mediaPeriod = value;
-      void loadTab();
-    }
-  );
-
-  filtersWrap.append(liveLangSelect, liveOrderSelect, mediaSortSelect, mediaPeriodSelect);
-  controls.append(tabBar, filtersWrap);
+  filtersWrap.append(liveLangSelect, liveOrderSelect);
+  controls.append(liveHeading, filtersWrap);
 
   const grid = document.createElement('div');
   grid.className = 'btp-dir-media-grid';
 
   const footer = document.createElement('div');
   footer.className = 'btp-dir-footer';
-  const loadMoreBtn = button('Carica altri', () => {
-    if (cursor) void loadTab(cursor);
+  const loadMoreBtn = button('Carica altri canali', () => {
+    if (cursor) void loadStreams(cursor);
   });
   loadMoreBtn.className = 'btp-btn-secondary btp-dir-more-btn';
   loadMoreBtn.hidden = true;
@@ -414,93 +374,43 @@ function mountCategoryDetail(
 
   shell.append(hero, controls, grid, footer);
 
-  function syncControls(): void {
-    for (const [key, btn] of tabButtons) {
-      const selected = key === activeTab;
-      btn.classList.toggle('is-active', selected);
-      btn.setAttribute('aria-selected', String(selected));
-    }
-    const isLive = activeTab === 'live';
-    liveLangSelect.hidden = !isLive;
-    liveOrderSelect.hidden = !isLive;
-    mediaSortSelect.hidden = isLive;
-    mediaPeriodSelect.hidden = isLive;
-
-    const trendingOpt = mediaSortSelect.querySelector<HTMLOptionElement>('option[value="trending"]');
-    if (trendingOpt) trendingOpt.hidden = activeTab === 'clips';
-  }
-
   function renderResults(): void {
-    if (activeTab === 'live') {
-      const sorted = ordered(liveItems, liveOrder);
-      grid.replaceChildren(...sorted.map((s) => hooks.stream(s)));
-    } else {
-      const sorted = sortCategoryVideos(mediaItems, mediaSort);
-      const isClip = activeTab === 'clips';
-      grid.replaceChildren(...sorted.map((v) => hooks.video(v, isClip)));
-    }
+    const sorted = ordered(liveItems, liveOrder);
+    grid.replaceChildren(...sorted.map((s) => hooks.stream(s)));
     loadMoreBtn.hidden = !cursor;
   }
 
-  async function loadTab(after?: string): Promise<void> {
+  async function loadStreams(after?: string): Promise<void> {
     const seq = ++requestSeq;
     const signal = nextSignal();
     const isAppend = Boolean(after);
     if (!isAppend) {
       grid.replaceChildren();
       loadMoreBtn.hidden = true;
-      hooks.status(
-        activeTab === 'live'
-          ? `Caricamento stream live per ${category.name}...`
-          : `Caricamento contenuti per ${category.name}...`
-      );
+      hooks.status(`Caricamento canali live per ${category.name}...`);
     } else {
       loadMoreBtn.disabled = true;
       loadMoreBtn.textContent = 'Caricamento...';
     }
 
     try {
-      if (activeTab === 'live') {
-        const page = await fetchTopStreamsPage(
-          {
-            gameId: category.id,
-            language: liveLanguage || undefined,
-            first: 24,
-            after,
-          },
-          signal
-        );
-        if (isDisposed() || seq !== requestSeq) return;
-        liveItems = isAppend ? [...liveItems, ...page.streams] : page.streams;
-        cursor = page.cursor;
-        if (liveItems.length === 0) {
-          hooks.status(`Nessuna diretta trovata in ${category.name}.`);
-          loadMoreBtn.hidden = true;
-          return;
-        }
-      } else {
-        const serverOrder =
-          mediaSort === 'views' || mediaSort === 'trending' ? mediaSort : 'time';
-        const page = await fetchMedia(
-          {
-            game_id: category.id,
-            kind: activeTab,
-            order: serverOrder,
-            period: mediaPeriod,
-            ...(after ? { after } : {}),
-          },
-          signal
-        );
-        if (isDisposed() || seq !== requestSeq) return;
-        mediaItems = isAppend ? [...mediaItems, ...page.videos] : page.videos;
-        cursor = page.cursor;
-        if (mediaItems.length === 0) {
-          hooks.status(`Nessun contenuto disponibile in questa sezione per ${category.name}.`);
-          loadMoreBtn.hidden = true;
-          return;
-        }
+      const page = await fetchTopStreamsPage(
+        {
+          gameId: category.id,
+          language: liveLanguage || undefined,
+          first: 24,
+          after,
+        },
+        signal
+      );
+      if (isDisposed() || seq !== requestSeq) return;
+      liveItems = isAppend ? [...liveItems, ...page.streams] : page.streams;
+      cursor = page.cursor;
+      if (liveItems.length === 0) {
+        hooks.status(`Nessun canale in diretta in ${category.name}.`);
+        loadMoreBtn.hidden = true;
+        return;
       }
-
       hooks.status(null);
       renderResults();
     } catch (err) {
@@ -508,10 +418,9 @@ function mountCategoryDetail(
       hooks.status(err instanceof Error ? err.message : 'Errore caricamento categoria.', true);
     } finally {
       loadMoreBtn.disabled = false;
-      loadMoreBtn.textContent = 'Carica altri';
+      loadMoreBtn.textContent = 'Carica altri canali';
     }
   }
 
-  syncControls();
-  void loadTab();
+  void loadStreams();
 }

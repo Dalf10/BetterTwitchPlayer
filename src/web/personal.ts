@@ -20,6 +20,9 @@ export interface ProfileCallbacks {
   renderVideo?: (video: HelixVideoItem, isClip?: boolean) => HTMLElement;
   onWatchLive?: (channel: string) => void;
   onSelectCategory?: (game: HelixGameItem) => void;
+  onRetryLive?: (channel: string) => void;
+  standalone?: boolean;
+  isOffline?: boolean;
 }
 
 function totals(): Record<string, number> {
@@ -146,6 +149,25 @@ function formatJoinedDate(iso?: string): string {
 
 let profileSeq = 0;
 let profileAbort: AbortController | undefined;
+let avatarSeq = 0;
+
+export async function loadChannelAvatar(login = '', online: HelixStreamItem[] = []) {
+  const seq = ++avatarSeq;
+  const icon = document.getElementById('channel-avatar');
+  if (!icon) return;
+  login = login.toLowerCase();
+  icon.hidden = !validLogin.test(login);
+  if (icon.hidden) {
+    icon.replaceChildren();
+    return;
+  }
+  const known = online.find((s) => s.userLogin === login);
+  avatar(icon, login, known?.profileImageUrl);
+  if (known?.profileImageUrl) return;
+  const [user] = await fetchProfiles([login]).catch(() => []);
+  if (!user || seq !== avatarSeq || user.login !== login) return;
+  avatar(icon, user.name, user.avatar);
+}
 
 export async function showProfile(
   login = '',
@@ -214,13 +236,15 @@ function renderRichProfile(
   area.classList.add('is-rich');
 
   const hasBanner = Boolean(user.banner && user.banner.startsWith('https://'));
-  area.classList.toggle('has-banner', hasBanner);
+  area.classList.toggle('has-banner', hasBanner || Boolean(callbacks.standalone));
 
   const fragment = document.createDocumentFragment();
-  if (hasBanner) {
+  if (hasBanner || callbacks.standalone) {
     const bannerEl = document.createElement('div');
     bannerEl.className = 'btp-prof-banner';
-    bannerEl.style.backgroundImage = `url("${user.banner}")`;
+    if (hasBanner) {
+      bannerEl.style.backgroundImage = `url("${user.banner}")`;
+    }
     fragment.appendChild(bannerEl);
   }
 
@@ -244,14 +268,16 @@ function renderRichProfile(
   eyebrowRow.className = 'btp-prof-eyebrow-row';
   eyebrowRow.appendChild(label('small', 'Profilo del canale'));
 
-  const liveStream = user.live || known || null;
+  const liveStream = callbacks.isOffline ? null : user.live || known || null;
   const statusPill = label('span', liveStream ? 'In diretta' : 'Offline');
   statusPill.className = liveStream ? 'btp-prof-status is-live' : 'btp-prof-status';
   eyebrowRow.appendChild(statusPill);
 
   const displayH2 = label('h2', user.name || user.login);
   if (user.type) {
-    displayH2.append(label('span', user.type === 'partner' ? 'Partner' : 'Affiliato'));
+    const badge = label('span', user.type === 'partner' ? 'Partner' : 'Affiliato');
+    badge.className = 'btp-prof-badge';
+    displayH2.append(badge);
   }
 
   const joined = formatJoinedDate(user.joined);
@@ -266,6 +292,11 @@ function renderRichProfile(
 
   const actions = document.createElement('div');
   actions.className = 'btp-prof-actions';
+  if (callbacks.onRetryLive && !liveStream) {
+    const retryBtn = button('Riprova live', () => callbacks.onRetryLive?.(user.login));
+    retryBtn.className = 'btp-btn-secondary';
+    actions.appendChild(retryBtn);
+  }
   if (user.game && user.gameId && callbacks.onSelectCategory) {
     const gameBtn = button(user.game, () => {
       callbacks.onSelectCategory?.({
@@ -333,6 +364,13 @@ function renderRichProfile(
     if (liveStream) {
       const liveBox = document.createElement('div');
       liveBox.className = 'btp-prof-live-box';
+      if (liveStream.thumbnailUrl?.startsWith('https://')) {
+        const thumb = document.createElement('img');
+        thumb.className = 'btp-prof-live-thumb';
+        thumb.src = liveStream.thumbnailUrl;
+        thumb.alt = liveStream.title || user.name;
+        liveBox.appendChild(thumb);
+      }
       const copy = document.createElement('div');
       copy.className = 'btp-prof-live-copy';
       copy.appendChild(label('strong', liveStream.title || `${user.name} è in diretta`));
@@ -362,7 +400,9 @@ function renderRichProfile(
     const tags = document.createElement('div');
     tags.className = 'btp-prof-tags';
     for (const tag of [user.game, ...user.tags].filter(Boolean).slice(0, 10)) {
-      tags.append(label('span', tag!));
+      const span = label('span', tag!);
+      span.className = 'btp-prof-tag';
+      tags.append(span);
     }
     if (tags.childElementCount) {
       overview.appendChild(tags);

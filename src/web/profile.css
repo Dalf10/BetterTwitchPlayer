@@ -1,4 +1,4 @@
-/* Dedicated Streamer Profile Section */
+/* Standalone Streamer Profile Page (1:1 Twitch layout) */
 #btp-info-channel {
   cursor: pointer;
 }
@@ -8,14 +8,21 @@
 }
 
 #channel-profile.is-rich {
-  gap: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
   padding: 0;
   overflow: hidden;
+  width: 100%;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
 }
 
 .btp-prof-banner {
-  height: 112px;
+  height: 150px;
   background-color: #161425;
+  background-image: linear-gradient(120deg, var(--tint), #1a1630 55%, #11101b);
   background-size: cover;
   background-position: center;
   position: relative;
@@ -26,18 +33,18 @@
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, transparent 20%, rgba(16, 15, 26, 0.92));
+  background: linear-gradient(180deg, rgba(12, 11, 20, 0.15) 10%, rgba(16, 15, 26, 0.94));
 }
 
 .btp-prof-body {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px 22px 22px;
+  gap: 16px;
+  padding: 20px 24px 26px;
 }
 
 #channel-profile.has-banner .btp-prof-body {
-  margin-top: -34px;
+  margin-top: -40px;
   position: relative;
   z-index: 1;
 }
@@ -47,30 +54,30 @@
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 14px;
+  gap: 16px;
 }
 
 .btp-prof-identity {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
   min-width: 0;
 }
 
 .btp-prof-avatar {
-  width: 64px;
-  height: 64px;
+  width: 72px;
+  height: 72px;
   border-radius: 50%;
   border: 3px solid var(--panel, #141320);
   background: #232036;
   display: grid;
   place-items: center;
   font-weight: 800;
-  font-size: 20px;
+  font-size: 22px;
   color: #fff;
   overflow: hidden;
   flex: none;
-  box-shadow: 0 8px 24px #0006;
+  box-shadow: 0 8px 24px #0007;
 }
 
 .btp-prof-avatar img {
@@ -94,23 +101,34 @@
 }
 
 .btp-prof-status {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 6px;
-  background: #ffffff10;
+  background: #ffffff12;
   color: #c7c3da;
 }
 
 .btp-prof-status.is-live {
-  background: #ff325824;
+  background: #ff325828;
   color: #ff7e97;
 }
 
+.btp-prof-badge {
+  display: inline-block;
+  margin-left: 10px;
+  vertical-align: middle;
+  font: 650 11.5px var(--sans, system-ui);
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: var(--tint);
+  color: var(--glow);
+}
+
 .btp-prof-submeta {
-  font-size: 12px;
+  font-size: 12.5px;
   color: #a9a4bf;
 }
 
@@ -121,13 +139,29 @@
   flex-wrap: wrap;
 }
 
+.btp-prof-actions a {
+  width: fit-content;
+  color: var(--glow);
+  text-decoration: none;
+  font-weight: 650;
+  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: #ffffff08;
+}
+
+.btp-prof-actions a:hover {
+  color: #fff;
+  background: var(--tint);
+}
+
 .btp-prof-cat-chip {
   border: 1px solid var(--rim);
   background: var(--tint);
   color: var(--glow);
   font: 600 12.5px var(--sans, system-ui);
   padding: 6px 11px;
-  border-radius: 10px;
+  border-radius: 9px;
   cursor: pointer;
 }
 
@@ -144,7 +178,7 @@
 }
 
 .btp-prof-tabs button {
-  padding: 7px 14px;
+  padding: 8px 15px;
   border-radius: 10px;
   border: 1px solid transparent;
   background: #ffffff08;
@@ -168,31 +202,41 @@
 .btp-prof-overview {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .btp-prof-live-box {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 220px) minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 14px;
   padding: 12px 14px;
-  border-radius: 13px;
+  border-radius: 14px;
   background: linear-gradient(120deg, #ff325818, #191829);
   border: 1px solid #ff325840;
+}
+
+.btp-prof-live-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 10px;
+  background: #0d0c15;
 }
 
 .btp-prof-live-copy {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
 }
 
 .btp-prof-live-copy strong {
-  font-size: 13.5px;
+  font-size: 14.5px;
   color: #fff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .btp-prof-live-copy span {
@@ -206,6 +250,21 @@
   gap: 6px;
 }
 
+.btp-prof-tag {
+  font: 600 12px var(--sans, system-ui);
+  background: #ffffff0c;
+  color: #dcd8ed;
+  padding: 4px 10px;
+  border-radius: 8px;
+}
+
+.btp-prof-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
 .btp-prof-media-bar {
   display: flex;
   flex-wrap: wrap;
@@ -213,10 +272,54 @@
   gap: 8px;
 }
 
+/* Well-proportioned multi-column grid for VODs, Highlights and Clips */
 .btp-prof-media-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 14px;
+  align-items: stretch;
+}
+
+.btp-prof-media-grid .btp-stream-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-radius: 13px;
+  overflow: hidden;
+  background: #141320;
+  border: 1px solid var(--line);
+  text-align: left;
+  min-width: 0;
+  transition: transform 0.16s ease, border-color 0.16s ease;
+}
+
+.btp-prof-media-grid .btp-stream-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--rim);
+}
+
+.btp-prof-media-grid .btp-card-thumb-wrap {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 0;
+}
+
+.btp-prof-media-grid .btp-card-body {
+  padding: 10px 11px 12px;
+  gap: 4px;
+}
+
+.btp-prof-media-grid .btp-card-title {
+  font: 650 13.5px / 1.32 var(--display, system-ui);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.btp-prof-media-grid .btp-card-meta {
+  font-size: 12px;
+  color: #a9a4bf;
 }
 
 .btp-prof-empty {
@@ -233,20 +336,38 @@
   justify-content: center;
 }
 
+/* Standalone profile page mode */
+body.viewing-profile #channel-profile {
+  display: flex !important;
+  order: 0;
+  margin: 0;
+}
+
+@media (max-width: 900px) {
+  body.viewing-profile .btp-main {
+    display: flex;
+    flex-direction: column;
+  }
+  .btp-prof-live-box {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 640px) {
   .btp-prof-banner {
-    height: 82px;
+    height: 96px;
   }
   .btp-prof-body {
-    padding: 14px 14px 16px;
+    padding: 14px 14px 18px;
   }
   .btp-prof-avatar {
-    width: 52px;
-    height: 52px;
-    font-size: 17px;
+    width: 56px;
+    height: 56px;
+    font-size: 18px;
   }
   .btp-prof-media-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 10px;
   }
   .btp-prof-media-bar {
     display: grid;

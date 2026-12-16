@@ -31,6 +31,7 @@ export interface HelixGameItem {
   name: string;
   boxArtUrl: string;
   igdbId: string;
+  viewerCount?: number;
 }
 
 export interface HelixSearchChannelItem {

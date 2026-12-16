@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { clearWatchTime, preferredChannels, showProfile, trackPlayback } from './personal';
+import { clearWatchTime, loadChannelAvatar, preferredChannels, showProfile, trackPlayback } from './personal';
 import { fetchMedia, fetchProfiles, type ChannelProfile } from './twitch-client';
 
 vi.mock('./twitch-client', () => ({ fetchProfiles: vi.fn(), fetchMedia: vi.fn() }));
@@ -144,4 +144,25 @@ it('renders rich Twitch-style profile with banner, tabs (Info, VOD, Highlight, C
     expect.objectContaining({ broadcaster_id: '42', kind: 'clips' }),
     expect.anything()
   );
+});
+
+it('populates channel avatar for live stream info without opening #channel-profile', async () => {
+  document.body.innerHTML = '<button id="channel-avatar" hidden></button><section id="channel-profile" hidden></section>';
+  vi.mocked(fetchProfiles).mockResolvedValueOnce([
+    {
+      login: 'alice',
+      name: 'Alice',
+      bio: '',
+      avatar: 'https://example.test/alice.png',
+      tags: [],
+      type: '',
+    },
+  ]);
+
+  await loadChannelAvatar('alice', []);
+  const icon = document.getElementById('channel-avatar')!;
+  const area = document.getElementById('channel-profile')!;
+  expect(icon.hidden).toBe(false);
+  expect(icon.querySelector('img')?.src).toBe('https://example.test/alice.png');
+  expect(area.hidden).toBe(true);
 });

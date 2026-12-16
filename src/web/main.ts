@@ -2,7 +2,7 @@ import { mountDirectory } from './categories';
 import { ordered } from './search-order';
 import { ChatComposer } from './chat-composer';
 import { fetchProfiles, fetchBadges } from './twitch-client';
-import { trackPlayback, showProfile, preferredChannels, favorites, clearWatchTime } from './personal';
+import { trackPlayback, loadChannelAvatar, showProfile, preferredChannels, favorites, clearWatchTime } from './personal';
 import { setupShell, actionIcon, byId, button, appendMessage, showOnline, type View } from './shell';
 import { enhanceControls } from './touch';
 import { ChatHistorySync } from '../content/chat-history';
@@ -46,6 +46,8 @@ import {
   parseAppLocation,
   directoryPath,
   parseDirectory,
+  profilePath,
+  parseProfilePath,
   parseUserTargetInput,
   routeToPath,
 } from './route-parser';
@@ -502,6 +504,12 @@ class BetterTwitchWebApp {
     this.ui?.setPipActive(false, false);
   };
   private readonly onPopState = (): void => {
+    const profileRoute = parseProfilePath(window.location.pathname);
+    if (profileRoute) {
+      this.openProfilePage(profileRoute.channel, { pushHistory: false });
+      return;
+    }
+    this.clearProfilePage();
     const route = parseAppLocation(window.location.href);
     if (route.kind === 'none') {
       const state = history.state;
@@ -545,9 +553,11 @@ class BetterTwitchWebApp {
   private readonly composer = new ChatComposer();
   private selectWatchPanel!: (name: string) => void;
   private minimized = false;
+  private activeProfileChannel: string | null = null;
+  private activePlayerChannel = '';
   private readonly vodImages = new Map<string,string>();
   private get browsing() {
-    return this.minimized || this.currentRoute.kind === 'none';
+    return !this.activeProfileChannel && (this.minimized || this.currentRoute.kind === 'none');
   }
 
   private initShell(): void {
@@ -599,14 +609,23 @@ class BetterTwitchWebApp {
     const mini = button('', () => this.navigateToRoute({kind:'none'}));
     mini.className = 'btp-info-btn';
     toggle.before(mini);
+    const profileBtn = button('', () => {
+      if (this.activePlayerChannel) {
+        this.openProfilePage(this.activePlayerChannel);
+      }
+    });
+    profileBtn.className = 'btp-info-btn';
+    profileBtn.id = 'btp-profile-btn';
+    actionIcon(profileBtn, 'Profilo streamer', 'M20 21a8 8 0 1 0-16 0 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z');
+    this.twitchLinkEl.before(profileBtn);
     actionIcon(mini,'Riduci a mini player','M3 4h18v16H3z M12 11h6v6h-6z');
     actionIcon(toggle,'Chat','M3 4h18v13H10l-5 4v-4H3z M8 9h8 M8 12h5');
     actionIcon(byId('btp-reload-btn'),'Ricarica stream','M20 10a8 8 0 1 0-1 7 M20 4v6h-6');
     actionIcon(this.twitchLinkEl,'Apri su Twitch','M14 3h7v7 M21 3 10 14 M10 5H4v15h15v-6');
     byId('channel-avatar').onclick = this.infoChannelEl.onclick = () => {
-      this.selectWatchPanel('Info');
-      byId('channel-profile').focus({preventScroll:true});
-      byId('channel-profile').scrollIntoView({block:'nearest', behavior:'smooth'});
+      if (this.activePlayerChannel) {
+        this.openProfilePage(this.activePlayerChannel);
+      }
     };
   }
 
@@ -614,16 +633,18 @@ class BetterTwitchWebApp {
     this.minimized = enabled;
     document.body.classList.toggle('mini', enabled);
     this.playerMountEl.classList.toggle('mini', enabled);
-    this.emptyStateEl.hidden = !enabled;
+    this.emptyStateEl.hidden = !enabled || Boolean(this.activeProfileChannel);
     if (enabled) {
       this.persistActiveVodProgress(true);
       this.renderRecentTargets();
       this.setWebCssFullscreen(false);
       document.body.classList.remove('btp-web-theater');
-      if (!this.pendingSearchNavigation) this.targetInputEl.value = '';
-      else this.targetInputEl.value = this.lastSearchQuery;
-      this.pendingSearchNavigation = false;
-      void this.loadActiveBrowseTab();
+      if (!this.activeProfileChannel) {
+        if (!this.pendingSearchNavigation) this.targetInputEl.value = '';
+        else this.targetInputEl.value = this.lastSearchQuery;
+        this.pendingSearchNavigation = false;
+        void this.loadActiveBrowseTab();
+      }
     }
   }
 
@@ -768,8 +789,14 @@ class BetterTwitchWebApp {
     });
 
     const initialRoute = parseAppLocation(window.location.href);
-    if (initialRoute.kind === 'none') this.onPopState();
-    else this.handleRouteChange(initialRoute, true);
+    const initialProfile = parseProfilePath(window.location.pathname);
+    if (initialProfile) {
+      this.openProfilePage(initialProfile.channel, { pushHistory: false });
+    } else if (initialRoute.kind === 'none') {
+      this.onPopState();
+    } else {
+      this.handleRouteChange(initialRoute, true);
+    }
     void this.loadAuthState();
   }
 
@@ -1259,6 +1286,12 @@ class BetterTwitchWebApp {
     name.title = game.name;
 
     card.append(artWrap, name);
+    if (typeof game.viewerCount === 'number' && Number.isFinite(game.viewerCount)) {
+      const viewers = document.createElement('span');
+      viewers.className = 'btp-category-viewers';
+      viewers.textContent = `${formatViewerCount(game.viewerCount)} spettatori`;
+      card.append(viewers);
+    }
     return card;
   }
 
@@ -1267,6 +1300,10 @@ class BetterTwitchWebApp {
     card.type = 'button';
     card.className = 'btp-search-channel-card';
     card.addEventListener('click', () => {
+      if (!ch.isLive) {
+        this.openProfilePage(ch.broadcasterLogin, { offline: true });
+        return;
+      }
       this.navigateToRoute({ kind: 'live', channel: ch.broadcasterLogin });
     });
 
@@ -2041,6 +2078,7 @@ class BetterTwitchWebApp {
   }
 
   private navigateToRoute(route: TwitchRoute): void {
+    this.clearProfilePage();
     const nextPath = route.kind === 'none' && (this.activeBrowseTab === 'categories' || this.selectedCategory)
       ? directoryPath(this.selectedCategory?.id)
       : routeToPath(route);
@@ -2243,7 +2281,59 @@ class BetterTwitchWebApp {
     void this.startRouteSession(route);
   }
 
+  private clearProfilePage(): void {
+    if (!this.activeProfileChannel) return;
+    this.activeProfileChannel = null;
+    document.body.classList.remove('viewing-profile');
+    void showProfile();
+  }
+
+  private openProfilePage(
+    channel: string,
+    options?: { offline?: boolean; pushHistory?: boolean }
+  ): void {
+    const clean = channel.trim().toLowerCase();
+    if (!clean) return;
+    window.scrollTo(0, 0);
+    this.activeProfileChannel = clean;
+    document.body.classList.add('viewing-profile');
+    document.body.classList.remove('btp-web-theater');
+    this.setWebCssFullscreen(false);
+
+    if (options?.pushHistory !== false) {
+      const nextPath = profilePath(clean);
+      if (window.location.pathname !== nextPath) {
+        history.pushState({ profile: clean }, '', nextPath);
+      }
+    }
+
+    const hasActivePlayer =
+      Boolean(this.ui && this.engine && !this.playerMountEl.hidden) &&
+      !this.playerMountEl.shadowRoot?.querySelector('.btp-error-overlay.btp-visible');
+    if (hasActivePlayer) {
+      this.setMini(true);
+    } else {
+      this.stageEl.classList.add('is-browsing');
+      this.playerMountEl.hidden = true;
+    }
+
+    this.emptyStateEl.hidden = true;
+    this.offlineStateEl.hidden = true;
+    this.streamInfoEl.hidden = true;
+    this.channelVodsEl.hidden = true;
+    this.channelVodsGridEl.replaceChildren();
+    byId('conversation').hidden = true;
+    this.targetInputEl.value = clean;
+    document.title = `${clean} — Profilo · BetterTwitchPlayer`;
+
+    void showProfile(clean, this.online, {
+      ...this.getProfileCallbacks(Boolean(options?.offline)),
+      standalone: true,
+    });
+  }
+
   private showEmptyState(): void {
+    this.clearProfilePage();
     const preserveSearch = this.pendingSearchNavigation;
     this.pendingSearchNavigation = false;
 
@@ -2276,24 +2366,7 @@ class BetterTwitchWebApp {
       this.showEmptyState();
       return;
     }
-    this.stageEl.classList.remove('is-browsing');
-    this.playerMountEl.hidden = true;
-    this.emptyStateEl.hidden = true;
-    this.offlineStateEl.hidden = false;
-    this.offlineTitleEl.textContent = `${channel} è attualmente offline`;
-    this.offlineTwitchLinkEl.href = `https://www.twitch.tv/${encodeURIComponent(channel)}`;
-
-    this.streamInfoEl.hidden = false;
-    this.infoBadgeEl.className = 'btp-status-badge';
-    this.infoBadgeTextEl.textContent = 'OFFLINE';
-    this.infoChannelEl.textContent = channel;
-    void showProfile(channel, this.online, this.getProfileCallbacks());
-    this.infoExtraEl.hidden = true;
-    this.infoTitleEl.textContent = 'Nessuna diretta attiva su questo canale.';
-    this.twitchLinkEl.href = `https://www.twitch.tv/${encodeURIComponent(channel)}`;
-    document.title = `${channel} (Offline) — BetterTwitchPlayer`;
-
-    void this.loadChannelRecentVods(channel);
+    this.openProfilePage(channel, { offline: true, pushHistory: false });
   }
 
   private updateStreamInfoLoading(route: Exclude<TwitchRoute, { kind: 'none' }>): void {
@@ -2335,16 +2408,19 @@ class BetterTwitchWebApp {
     document.title = `${info.channel} — BetterTwitchPlayer`;
   }
 
-  private getProfileCallbacks() {
+  private getProfileCallbacks(isOffline = false) {
     return {
       renderVideo: (video: HelixVideoItem, isClip = false) => this.createVodCard(video, isClip),
       onWatchLive: (ch: string) => this.navigateToRoute({ kind: 'live', channel: ch }),
       onSelectCategory: (game: HelixGameItem) => this.openCategory(game),
+      onRetryLive: (ch: string) => this.navigateToRoute({ kind: 'live', channel: ch }),
+      isOffline,
     };
   }
 
   private attachChannel(channel: string) {
-    void showProfile(channel, this.online, this.getProfileCallbacks());
+    this.activePlayerChannel = channel.trim().toLowerCase();
+    void loadChannelAvatar(channel, this.online);
     this.stopTracking?.();
     if (this.ui && channel) this.stopTracking = trackPlayback(this.ui.getVideoElement(),channel);
   }
@@ -2472,7 +2548,10 @@ class BetterTwitchWebApp {
     this.stopTracking?.();
     this.stopTracking = undefined;
     this.badges = undefined;
-    void showProfile();
+    this.activePlayerChannel = '';
+    if (!this.activeProfileChannel) {
+      void showProfile();
+    }
     document.body.classList.remove('btp-web-theater');
     this.composer.setLive();
     byId('messages').replaceChildren();

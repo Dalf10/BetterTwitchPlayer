@@ -2685,11 +2685,11 @@ body {
 #channel-profile small {color:var(--glow);text-transform:uppercase;letter-spacing:.16em;font-size:10px;font-weight:bold}
 #channel-profile h2 {font:750 22px system-ui,sans-serif}
 #channel-profile p {max-width:85ch;white-space:pre-line;line-height:1.55;color:#d4d1e5}
-#channel-profile div {display:flex;gap:6px;flex-wrap:wrap}
-#channel-profile span {font:600 12px system-ui;background:#ffffff0c;padding:4px 9px;border-radius:8px}
-#channel-profile h2 span {margin-left:10px;vertical-align:middle;background:var(--tint);color:var(--glow)}
-#channel-profile a {width:fit-content;color:var(--glow);text-decoration:none;font-weight:650;font-size:13px}
-#channel-profile a:hover {color:white;text-decoration:underline;text-underline-offset:4px}
+#channel-profile:not(.is-rich) div {display:flex;gap:6px;flex-wrap:wrap}
+#channel-profile:not(.is-rich) span {font:600 12px system-ui;background:#ffffff0c;padding:4px 9px;border-radius:8px}
+#channel-profile:not(.is-rich) h2 span {margin-left:10px;vertical-align:middle;background:var(--tint);color:var(--glow)}
+#channel-profile:not(.is-rich) a {width:fit-content;color:var(--glow);text-decoration:none;font-weight:650;font-size:13px}
+#channel-profile:not(.is-rich) a:hover {color:white;text-decoration:underline;text-underline-offset:4px}
 .btp-channel-vods {border-radius:17px;background:var(--surface-deep);border-color:var(--line)}
 .btp-channel-vods-title {font:700 17px/1.25 var(--display);letter-spacing:-.4px}
 .btp-info-title {font-size:13px;color:#d3d0e0}
@@ -2701,7 +2701,8 @@ body {
 #messages {padding-top:8px}
 #messages b {font-weight:700}
 #conversation header {background:var(--panel)}
-body:is(.mini,.btp-web-fullscreen,.btp-web-theater) #channel-profile {display:none}
+body:is(.btp-web-fullscreen,.btp-web-theater) #channel-profile,
+body.mini:not(.viewing-profile) #channel-profile {display:none}
 body.btp-web-theater :is(.btp-topbar,#btp-stream-info,.btp-channel-vods) {display:none}
 body.btp-web-theater .btp-stage {height:100dvh;top:0;position:relative}
 body.btp-web-theater .btp-app {padding:0}
