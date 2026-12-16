@@ -29,17 +29,8 @@
           href="/"
           aria-label="BetterTwitchPlayer Home"
         >
-          <span class="btp-brand-icon" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-              <rect x="4" y="6" width="3" height="12" rx="1.2" fill="currentColor" />
-              <path d="M10 6.5L20 12L10 17.5V6.5Z" fill="currentColor" />
-            </svg>
-          </span>
-          <span class="btp-brand-text">
-            <span class="btp-brand-name">BetterTwitchPlayer</span>
-            <span class="btp-brand-tag">WEB</span>
-          </span>
-        </a>
+          <img width="40" height="40" src="/icons/icon192.png" alt="">
+          <span class="wordmark">Better<span>Twitch</span>Player</span></a>
 
         <form id="btp-search-form" class="btp-search-form" novalidate>
           <div class="btp-search-field">
@@ -47,7 +38,7 @@
               id="btp-target-input"
               class="btp-search-input"
               type="text"
-              placeholder="Cerca canali, categorie o incolla link Twitch/VOD"
+              placeholder="Cerca o incolla un link Twitch"
               aria-label="Cerca canali, categorie o URL Twitch"
               autocomplete="off"
               autocapitalize="none"
@@ -59,9 +50,7 @@
               id="btp-launch-btn"
               class="btp-launch-btn"
               type="submit"
-            >
-              Cerca
-            </button>
+             aria-label="Cerca"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
           </div>
           <p
             id="btp-search-error"
@@ -102,7 +91,7 @@
           </div>
 
           <button
-            id="btp-settings-btn"
+            aria-label="Impostazioni" id="btp-settings-btn"
             class="btp-header-btn"
             type="button"
             aria-haspopup="dialog"
@@ -131,33 +120,74 @@
         <div id="btp-recent-list" class="btp-recent-list"></div>
       </nav>
 
-      <main class="btp-main">
+      <nav id="rail" aria-label="Navigazione"></nav><main class="btp-main">
         <section
           id="btp-stage"
-          class="btp-stage"
+          class="btp-stage is-browsing"
           aria-label="Player video"
         >
           <div id="btp-player-mount" class="btp-player-mount" hidden></div>
+          <div id="btp-offline-state" class="btp-offline-state" hidden>
+            <div class="btp-offline-card">
+              <span class="btp-offline-badge">OFFLINE</span>
+              <h2 id="btp-offline-title" class="btp-offline-title">
+                Canale attualmente offline
+              </h2>
+              <p id="btp-offline-desc" class="btp-offline-desc">
+                Lo stream non è in diretta. Riprova tra poco oppure incolla l'URL di un VOD nella barra in alto.
+              </p>
+              <div class="btp-offline-actions">
+                <button
+                  id="btp-offline-retry-btn"
+                  class="btp-btn-primary"
+                  type="button"
+                >
+                  Riprova
+                </button>
+                <a
+                  id="btp-offline-twitch-link"
+                  class="btp-btn-secondary"
+                  href="https://www.twitch.tv/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Apri su Twitch
+                </a>
+                <button
+                  id="btp-offline-home-btn"
+                  class="btp-btn-ghost"
+                  type="button"
+                >
+                  Torna alla home
+                </button>
+              </div>
+              <div id="btp-offline-vods" class="btp-offline-vods" hidden></div>
+            </div>
+          </div>
+        </section>
 
+        <aside id="conversation" hidden>
+          <header><span>Chat</span> <button id="hide-chat" aria-label="Nascondi chat">×</button></header>
+          <div id="messages" role="log" aria-label="Messaggi della chat"></div>
+          <footer id="chat-footer" hidden>
+            <div id="chat-status" role="status"></div>
+            <a id="chat-login" href="/api/auth/login">Accedi con Twitch per scrivere</a>
+            <form id="chat-form" hidden>
+              <input id="chat-input" type="text" maxlength="500" autocomplete="off"
+                aria-label="Scrivi in chat" enterkeyhint="send">
+              <button id="chat-send" type="submit" disabled aria-label="Invia in diretta" title="Invia in diretta">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 19V5m-7 7 7-7 7 7"/>
+                </svg>
+              </button>
+            </form>
+          </footer>
+        </aside>
+        <section id="browse">
           <div id="btp-empty-state" class="btp-empty-state">
             <div class="btp-empty-card">
-              <div class="btp-hub-top">
-                <div class="btp-empty-header">
-                  <span class="btp-brand-icon btp-brand-icon-lg" aria-hidden="true">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-                      <rect x="4" y="6" width="3" height="12" rx="1.2" fill="currentColor" />
-                      <path d="M10 6.5L20 12L10 17.5V6.5Z" fill="currentColor" />
-                    </svg>
-                  </span>
-                  <div>
-                    <h1 class="btp-empty-title">BetterTwitchPlayer</h1>
-                    <p class="btp-empty-subtitle">
-                      HLS anti-lag · DVR in RAM · Live-to-VOD rewind · Ad-Swap · Chat 7TV
-                    </p>
-                  </div>
-                </div>
-
-                <div class="btp-install-actions" aria-label="Installazione app ed estensione">
+              <div class="btp-install-actions" aria-label="Installazione app ed estensione">
                   <button
                     id="btp-install-pwa-btn"
                     class="btp-install-btn btp-install-btn-primary"
@@ -185,8 +215,6 @@
                     <span>Aggiungi Estensione</span>
                   </button>
                 </div>
-              </div>
-
               <div
                 id="btp-auth-error-banner"
                 class="btp-auth-error-banner"
@@ -203,33 +231,12 @@
                 </button>
               </div>
 
-              <form id="btp-landing-form" class="btp-landing-form" novalidate>
-                <label class="btp-landing-label" for="btp-landing-input">
-                  Apri subito un canale, un link VOD oppure cerca su Twitch
-                </label>
-                <div class="btp-landing-row">
-                  <input
-                    id="btp-landing-input"
-                    class="btp-landing-input"
-                    type="text"
-                    placeholder="es. dario_moccia, twitch.tv/videos/123456?t=1h2m o nome gioco"
-                    autocomplete="off"
-                    autocapitalize="none"
-                    autocorrect="off"
-                    spellcheck="false"
-                    enterkeyhint="go"
-                  />
-                  <button class="btp-landing-submit" type="submit">
-                    Avvia / Cerca
-                  </button>
-                </div>
-                <p
-                  id="btp-landing-error"
-                  class="btp-input-error"
-                  role="alert"
-                  hidden
-                ></p>
+              <form id="btp-landing-form" role="search">
+                <input id="btp-landing-input" type="search" placeholder="Filtra cronologia" aria-label="Filtra cronologia">
+                <span id="btp-landing-error" role="status" hidden>Nessun risultato</span>
               </form>
+              <div id="following-strip"></div>
+              <div id="featured"></div><div id="resume"></div>
 
               <div
                 id="btp-landing-recents-wrap"
@@ -251,6 +258,7 @@
 
               <section id="btp-browse-hub" class="btp-browse-hub" aria-label="Esplora Twitch">
                 <div class="btp-browse-toolbar">
+                  <h2 id="view-title"></h2>
                   <div id="btp-browse-tabs" class="btp-browse-tabs" role="tablist">
                     <button
                       id="btp-tab-followed"
@@ -270,7 +278,7 @@
                       data-browse-tab="top-streams"
                       aria-selected="true"
                     >
-                      Sfoglia Live
+                      In diretta
                     </button>
                     <button
                       id="btp-tab-categories"
@@ -308,7 +316,7 @@
                       </button>
                     </div>
                     <button
-                      id="btp-browse-refresh-btn"
+                      aria-label="Aggiorna lista" id="btp-browse-refresh-btn"
                       class="btp-info-btn"
                       type="button"
                       title="Aggiorna lista"
@@ -365,44 +373,7 @@
             </div>
           </div>
 
-          <div id="btp-offline-state" class="btp-offline-state" hidden>
-            <div class="btp-offline-card">
-              <span class="btp-offline-badge">OFFLINE</span>
-              <h2 id="btp-offline-title" class="btp-offline-title">
-                Canale attualmente offline
-              </h2>
-              <p id="btp-offline-desc" class="btp-offline-desc">
-                Lo stream non è in diretta. Riprova tra poco oppure incolla l'URL di un VOD nella barra in alto.
-              </p>
-              <div class="btp-offline-actions">
-                <button
-                  id="btp-offline-retry-btn"
-                  class="btp-btn-primary"
-                  type="button"
-                >
-                  Riprova
-                </button>
-                <a
-                  id="btp-offline-twitch-link"
-                  class="btp-btn-secondary"
-                  href="https://www.twitch.tv/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Apri su Twitch
-                </a>
-                <button
-                  id="btp-offline-home-btn"
-                  class="btp-btn-ghost"
-                  type="button"
-                >
-                  Torna alla home
-                </button>
-              </div>
-              <div id="btp-offline-vods" class="btp-offline-vods" hidden></div>
-            </div>
-          </div>
-        </section>
+          </section>
 
         <section
           id="btp-stream-info"

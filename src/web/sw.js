@@ -1,4 +1,4 @@
-const SHELL_CACHE_NAME = 'btp-web-shell-v2';
+const SHELL_CACHE_NAME = 'btp-web-shell-v4';
 const SHELL_ASSETS = [
   '/',
   '/index.html',

@@ -167,8 +167,14 @@ export default async function handler(
           { user_id: session.user.id, first: '50' },
           session.accessToken
         );
+        const streams = (result.data ?? []).map(normalizeStream);
+        const ids = streams.map(s => s.userId).filter(Boolean);
+        const profiles = ids.length ? await helixGet<HelixListResponse<{id:string; profile_image_url:string}>>(
+          '/users', { id: ids }, session.accessToken
+        ).catch(() => null) : null;
+        const avatars = new Map(profiles?.data?.map(u => [u.id, u.profile_image_url]));
         res.status(200).json({
-          streams: (result.data ?? []).map(normalizeStream),
+          streams: streams.map(s => ({ ...s, profileImageUrl: avatars.get(s.userId) || '' })),
         });
         return;
       }

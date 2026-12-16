@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto';
 import {
   type ApiHttpRequest,
   type ApiHttpResponse,
+  CHAT_SCOPE,
+  getQueryParam,
   getRedirectUri,
   getTwitchEnv,
   isSecureRequest,
@@ -31,7 +33,9 @@ export default function handler(
     return;
   }
 
-  const state = randomBytes(16).toString('hex');
+  const channel = getQueryParam(req, 'chat') || '';
+  const writing = /^[a-zA-Z0-9_]{1,25}$/.test(channel);
+  const state = randomBytes(16).toString('hex') + (writing ? '.' + channel : '');
   const secure = isSecureRequest(req);
 
   res.setHeader(
@@ -49,7 +53,7 @@ export default function handler(
   authUrl.searchParams.set('client_id', clientId);
   authUrl.searchParams.set('redirect_uri', redirectUri);
   authUrl.searchParams.set('response_type', 'code');
-  authUrl.searchParams.set('scope', 'user:read:follows chat:read chat:edit');
+  authUrl.searchParams.set('scope', writing ? 'user:read:follows ' + CHAT_SCOPE : 'user:read:follows');
   authUrl.searchParams.set('state', state);
 
   res.status(302);

@@ -22,6 +22,7 @@ export default async function handler(
 
   res.status(200).json({
     authenticated: true,
+    canChat: session.canChat === true,
     user: session.user,
   });
 }

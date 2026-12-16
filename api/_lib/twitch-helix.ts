@@ -12,7 +12,10 @@ export interface TwitchUserProfile {
   profileImageUrl: string;
 }
 
+export const CHAT_SCOPE = 'user:write:chat';
+
 export interface TwitchUserSession {
+  canChat?: boolean;
   accessToken: string;
   refreshToken: string;
   expiresAt: number;
@@ -54,6 +57,7 @@ interface TwitchEnvConfig {
 }
 
 interface TwitchTokenResponse {
+  scope?: string[];
   access_token?: string;
   refresh_token?: string;
   expires_in?: number;
@@ -229,6 +233,7 @@ export function decryptSession(
       return null;
     }
     return {
+      canChat: parsed.canChat === true,
       accessToken: parsed.accessToken,
       refreshToken: typeof parsed.refreshToken === 'string' ? parsed.refreshToken : '',
       expiresAt: parsed.expiresAt,
@@ -349,6 +354,7 @@ async function refreshTwitchUserToken(
   const expiresInMs = Math.max(60, Number(payload.expires_in ?? 14400)) * 1000;
   return {
     accessToken: payload.access_token,
+    canChat: payload.scope?.includes(CHAT_SCOPE) ?? session.canChat,
     refreshToken: payload.refresh_token || session.refreshToken,
     expiresAt: Date.now() + expiresInMs,
     user: session.user,
@@ -423,24 +429,34 @@ export class HelixApiError extends Error {
 
 export async function helixGet<T>(
   path: string,
-  params: Record<string, string | undefined>,
+  params: Record<string, string | string[] | undefined>,
   token: string
 ): Promise<T> {
-  const { clientId } = getTwitchEnv();
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const url = new URL(`https://api.twitch.tv/helix${normalizedPath}`);
   for (const [key, value] of Object.entries(params)) {
-    if (typeof value === 'string' && value.length > 0) {
-      url.searchParams.set(key, value);
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (item) url.searchParams.append(key, item);
     }
   }
 
+  return helixRequest<T>(url, token);
+}
+
+export async function helixPost<T>(path: string, body: Record<string,string>, token: string): Promise<T> {
+  return helixRequest<T>(new URL('https://api.twitch.tv/helix' + path), token, body);
+}
+
+async function helixRequest<T>(url: URL, token: string, body?: Record<string,string>): Promise<T> {
+  const { clientId } = getTwitchEnv();
   const response = await fetch(url.toString(), {
-    method: 'GET',
+    method: body ? 'POST' : 'GET',
+    body: body ? JSON.stringify(body) : undefined,
     headers: {
       'Client-Id': clientId,
       Authorization: `Bearer ${token}`,
       Accept: 'application/json',
+      ...(body && { 'Content-Type': 'application/json' }),
     },
   });
 

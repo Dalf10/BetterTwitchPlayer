@@ -1,6 +1,7 @@
 import {
   type ApiHttpRequest,
   type ApiHttpResponse,
+  CHAT_SCOPE,
   encryptSession,
   getQueryParam,
   getRedirectUri,
@@ -16,6 +17,7 @@ import {
 } from '../_lib/twitch-helix.js';
 
 interface OAuthTokenResponse {
+  scope?: string[];
   access_token?: string;
   refresh_token?: string;
   expires_in?: number;
@@ -118,6 +120,7 @@ export default async function handler(
 
     const expiresInMs = Math.max(60, Number(tokenJson.expires_in ?? 14400)) * 1000;
     const session: TwitchUserSession = {
+      canChat: tokenJson.scope?.includes(CHAT_SCOPE) === true,
       accessToken: tokenJson.access_token,
       refreshToken: tokenJson.refresh_token ?? '',
       expiresAt: Date.now() + expiresInMs,
@@ -148,7 +151,8 @@ export default async function handler(
     ]);
 
     res.status(302);
-    res.setHeader('Location', '/');
+    const channel = state.split('.')[1] || '';
+    res.setHeader('Location', /^[a-zA-Z0-9_]{1,25}$/.test(channel) ? '/' + channel : '/');
     res.end();
   } catch {
     redirectWithAuthError(res, secure, 'server');

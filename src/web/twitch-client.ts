@@ -6,11 +6,13 @@ export interface TwitchAuthUser {
 }
 
 export interface TwitchAuthState {
+  canChat?: boolean;
   authenticated: boolean;
   user: TwitchAuthUser | null;
 }
 
 export interface HelixStreamItem {
+  profileImageUrl?: string;
   id: string;
   userId: string;
   userLogin: string;
@@ -164,4 +166,13 @@ export async function fetchChannelVideos(
     `/api/helix?${params.toString()}`
   );
   return data.videos ?? [];
+}
+
+export async function sendChatMessage(broadcasterId: string, message: string): Promise<void> {
+  const result = await fetchJson<{ sent: boolean }>('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-BTP-Chat': '1' },
+    body: JSON.stringify({ broadcasterId, message }),
+  });
+  if (!result.sent) throw new Error('Invio non confermato');
 }

@@ -10,7 +10,7 @@ const buildWebOnly = args.has('--web') && !buildAll;
 const shouldBuildExtension = buildAll || !buildWebOnly;
 const shouldBuildWeb = buildAll || buildWebOnly;
 
-// Pure Node PNG generator for valid extension & PWA icons (purple #9147ff badge + white play/rewind glyph)
+// Pure Node PNG generator for valid extension & PWA icons
 function crc32(buf) {
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i++) {
@@ -34,52 +34,46 @@ function pngChunk(type, data) {
 
 function createIconPng(size) {
   const raw = Buffer.alloc(size * (1 + size * 4));
-  const cx = (size - 1) / 2;
-  const cy = (size - 1) / 2;
-  const radius = size * 0.22;
 
+  // One 100-unit drawing for the toolbar, favicon and installed app.
+  const violet = [145, 70, 255], white = [255, 255, 255], ink = [10, 10, 16];
+  function pixel(x, y) {
+    const tail = x >= 18 && x < 40 && y < (x < 27 ? 115 - x : x < 32 ? 88 : 82);
+    if (y < 3 || x + y < 25 || (y > 76 && !tail) || x > 98 || x + y > 156 || x < 2)
+      return size >= 180 ? ink : null;
+    const d = Math.abs(x - 50);
+    if (d > 40 || y < 14 || y > 65 || d - y > 13 || d + y > 98 ||
+        y < Math.min(20, 28 - d) || y > Math.max(54, 41 + d)) return violet;
+
+    const dx = Math.abs(x - 30), dy = Math.abs(y - 37);
+    if (Math.max(dx, dy) <= 12 && Math.min(dx, dy) <= 4) return ink;
+    if ((Math.abs(x - 65) <= 5 && Math.abs(y - 42) <= 5) ||
+        (Math.abs(x - 76) <= 5 && Math.abs(y - 30) <= 5)) return violet;
+    const scale = size <= 48 ? 1.48 : 1;
+    const u = (x - 50) / scale, v = (y - 38) / scale;
+    if (u * u + v * v <= 26) return u >= -1.6 && Math.abs(v) < (3 - u) * .59 ? white : violet;
+    return white;
+  }
+
+  const samples = 4;
   for (let y = 0; y < size; y++) {
-    const rowStart = y * (1 + size * 4);
-    raw[rowStart] = 0; // filter type 0
     for (let x = 0; x < size; x++) {
-      const px = rowStart + 1 + x * 4;
-      // Rounded rectangle SDF
-      const dx = Math.max(Math.abs(x - cx) - (size * 0.48 - radius), 0);
-      const dy = Math.max(Math.abs(y - cy) - (size * 0.48 - radius), 0);
-      const dist = Math.hypot(dx, dy) - radius;
-
-      if (dist > 0.75) {
-        raw[px] = 0;
-        raw[px + 1] = 0;
-        raw[px + 2] = 0;
-        raw[px + 3] = 0;
-        continue;
+      const px = y * (1 + size * 4) + 1 + x * 4;
+      const rgb = [0, 0, 0];
+      let count = 0;
+      for (let i = 0; i < samples * samples; i++) {
+        const unit = (size >= 180 ? 124 : 100) / size;
+        const color = pixel(
+          50 + (x + (i % samples + .5) / samples - size / 2) * unit,
+          50 + (y + (Math.floor(i / samples) + .5) / samples - size / 2) * unit
+        );
+        if (!color) continue;
+        count++;
+        for (let k = 0; k < 3; k++) rgb[k] += color[k];
       }
-
-      const alpha = dist > -0.75 ? Math.round(255 * Math.max(0, Math.min(1, 0.75 - dist) / 1.5)) : 255;
-      // Normalized coords [-1, 1]
-      const nx = (x - cx) / (size * 0.5);
-      const ny = (y - cy) / (size * 0.5);
-
-      // Draw a stylized double-arrow / rewind+play glyph in white
-      const inLeftBar = nx >= -0.42 && nx <= -0.28 && Math.abs(ny) <= 0.36;
-      const inPlayTriangle =
-        nx >= -0.15 &&
-        nx <= 0.45 &&
-        Math.abs(ny) <= (0.45 - nx) * 0.68;
-
-      if (inLeftBar || inPlayTriangle) {
-        raw[px] = 255;
-        raw[px + 1] = 255;
-        raw[px + 2] = 255;
-        raw[px + 3] = alpha;
-      } else {
-        // Twitch purple gradient (#9147ff -> #772ce8)
-        const t = (y / size) * 0.35;
-        raw[px] = Math.round(145 * (1 - t) + 100 * t);
-        raw[px + 1] = Math.round(71 * (1 - t) + 40 * t);
-        raw[px + 2] = Math.round(255 * (1 - t) + 230 * t);
-        raw[px + 3] = alpha;
+      if (count) {
+        for (let k = 0; k < 3; k++) raw[px + k] = Math.round(rgb[k] / count);
+        raw[px + 3] = Math.round(255 * count / (samples * samples));
       }
     }
   }
