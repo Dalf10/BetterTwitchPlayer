@@ -668,7 +668,57 @@ export class HlsDvrEngine {
   };
   private readonly onVideoEnded = () => this.handleVideoEnded();
 
-  /** Web App only: a network failure is transient, so try the level again later. */
+  private preferredQualityRestoreTimer: ReturnType<typeof setTimeout> | null = null;
+  private webUserPaused = false;
+  private webSessionStarted = false;
+
+  /**
+   * Web App only: every play() here swallows its rejection, so a blocked autoplay
+   * or a play() aborted by a session restart left the live paused for good.
+   */
+  private ensureWebStartPlayback(hls: Hls): void {
+    if (
+      this.destroyed ||
+      this.hls !== hls ||
+      this.webSessionStarted ||
+      this.webUserPaused ||
+      this.initialStart?.pending ||
+      !this.video.paused ||
+      this.mode === 'local-dvr'
+    ) {
+      return;
+    }
+    this.video.play().catch((err: unknown) => {
+      if ((err as { name?: string } | null)?.name === 'NotAllowedError' && !this.video.muted) {
+        // Browsers allow muted autoplay without a user gesture.
+        this.video.muted = true;
+        this.video.play().catch(() => {});
+      }
+    });
+  }
+
+  /** Returns to the preferred quality after an unrequested downgrade. */
+  private schedulePreferredQualityRestore(hls: Hls, switchedLevel: number): void {
+    if (this.preferredQualityRestoreTimer !== null) {
+      clearTimeout(this.preferredQualityRestoreTimer);
+      this.preferredQualityRestoreTimer = null;
+    }
+    const target = this.desiredLevelIndex >= 0 ? this.desiredLevelIndex : hls.manualLevel;
+    if (this.settings.autoQuality || target < 0 || switchedLevel === target) {
+      return;
+    }
+    this.preferredQualityRestoreTimer = setTimeout(() => {
+      this.preferredQualityRestoreTimer = null;
+      if (this.destroyed || this.hls !== hls || this.mode === 'local-dvr' || this.settings.autoQuality) {
+        return;
+      }
+      if (hls.currentLevel !== target && !this.failedLevelIndices.has(target)) {
+        hls.currentLevel = target;
+      }
+    }, 15_000);
+  }
+
+  /** A network failure is transient, so try the level again later. */
   private scheduleLevelRetry(levelIdx: number): void {
     setTimeout(() => {
       if (this.destroyed || !this.failedLevelIndices.delete(levelIdx)) {
@@ -953,6 +1003,9 @@ export class HlsDvrEngine {
   togglePlay(): void {
     if (this.destroyed) {
       return;
+    }
+    if (this.webMode) {
+      this.webUserPaused = !this.video.paused;
     }
     if (this.video.paused) {
       if (this.resumeFromPause()) {
@@ -1512,6 +1565,9 @@ export class HlsDvrEngine {
     const config: Partial<HlsConfig> = {
       ...baseConfig,
       startLevel: this.desiredLevelIndex,
+      // By default hls.js drops a manual quality to ABR on any transient network
+      // error and never returns to it (Source -> 720p for the session).
+      preserveManualLevelOnError: true,
       pLoader: this.createPlaylistLoaderClass(),
       fLoader: this.createFragmentLoaderClass(Boolean(baseConfig.progressive)),
     };
@@ -1541,12 +1597,25 @@ export class HlsDvrEngine {
     }
 
     if (this.webMode) {
-      // Count consecutive failures only: a few network errors spread over hours
-      // must not ban the preferred quality for the whole session.
-      hls.on(Hls.Events.FRAG_LOADED, () => {
-        this.networkRetryCount = 0;
-      });
+      this.webSessionStarted = false;
+      const markStarted = (): void => {
+        this.webSessionStarted = true;
+        this.video.removeEventListener('playing', markStarted);
+      };
+      this.video.addEventListener('playing', markStarted);
+      hls.on(Hls.Events.FRAG_BUFFERED, () => this.ensureWebStartPlayback(hls));
     }
+
+    // Count consecutive failures only: a few network errors spread over hours
+    // must not ban the preferred quality for the whole session.
+    hls.on(Hls.Events.FRAG_LOADED, () => {
+      this.networkRetryCount = 0;
+    });
+    // hls.js error fail-over can still load a lower level: go back to the
+    // preferred one once the network has had time to recover.
+    hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
+      this.schedulePreferredQualityRestore(hls, data.level);
+    });
 
     hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
       if (this.destroyed || this.hls !== hls) {
@@ -2471,7 +2540,7 @@ export class HlsDvrEngine {
       this.mode !== 'local-dvr'
     ) {
       this.failedLevelIndices.add(failedLevelIdx);
-      if (this.webMode && !isCodecError && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+      if (!isCodecError && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
         this.scheduleLevelRetry(failedLevelIdx);
       }
       const fallbackIdx = pickFallbackQualityLevel(
