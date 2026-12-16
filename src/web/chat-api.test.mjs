@@ -88,3 +88,36 @@ it('batches profile images and matches by user id',async()=>{
   expect(new URL(mock.mock.calls[1][0]).searchParams.getAll('id')).toEqual(['1','2']);
   expect(result.payload.streams.map(s=>s.profileImageUrl)).toEqual(['','https://example.test/a']);
 });
+
+it('uses channel badge artwork in preference to global artwork', async () => {
+  const result = res();
+  for (const scope of ['global','channel']) {
+    mock.mockResolvedValueOnce(response({data:[{set_id:'subscriber',versions:[
+      {id:'6',title:'6 mesi',image_url_2x:'https://example.test/'+scope}
+    ]}]}));
+  }
+  await helix({...request(),method:'GET',query:{action:'badges',id:'81'}},result);
+  expect(result.payload.badges['subscriber/6'].src).toBe('https://example.test/channel');
+  expect(String(mock.mock.calls[1][0])).toContain('broadcaster_id=81');
+});
+
+it('matches profiles and categories by broadcaster id', async () => {
+  const result = res();
+  mock.mockResolvedValueOnce(response({data:[{id:'81',login:'a'},{id:'82',login:'b'}]}))
+    .mockResolvedValueOnce(response({data:[{broadcaster_id:'82',game_name:'Adventure'}]}));
+  await helix({...request(),method:'GET',query:{action:'profiles',logins:'a,b'}},result);
+  expect(result.payload.profiles[1].game).toBe('Adventure');
+  expect(result.payload.profiles[0].game).toBeUndefined();
+});
+
+it('batches viewer counts for live suggestions and preserves the channel order', async () => {
+  const result = res();
+  mock.mockResolvedValueOnce(response({data:[{id:'12',is_live:false},{id:'81',is_live:true}]}))
+    .mockResolvedValueOnce(response({data:[]}))
+    .mockResolvedValueOnce(response({data:[{user_id:'81',viewer_count:19,thumbnail_url:'https://demo.test/{width}'}]}));
+  await helix({...request(),method:'GET',query:{action:'search',q:'vega',preview:'1'}},result);
+  expect(result.payload.channels[1].viewerCount).toBe(19);
+  expect(result.payload.channels[1].previewUrl).toBe('https://demo.test/440');
+  expect(result.payload.channels[0].viewerCount).toBeUndefined();
+  expect(new URL(mock.mock.calls[2][0]).searchParams.getAll('user_id')).toEqual(['81']);
+});

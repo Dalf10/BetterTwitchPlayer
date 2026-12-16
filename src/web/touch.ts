@@ -6,6 +6,8 @@ export function enhanceControls(shadow: ShadowRoot, engine: Pick<HlsDvrEngine, "
   const style = document.createElement('style');
   style.textContent = `
     .btp-root { container-type:size }
+    * {scrollbar-width:thin;scrollbar-color:#776c98 transparent}
+    @container (max-width:355px) { .btp-controls-right > :nth-child(3) {display:none} }
     .btp-timeline-vod-range {background:#a697ca70}
     .btp-timeline-local-dvr {background:color-mix(in srgb,var(--btp-accent) 60%,white)}
     .btp-live-pill.btp-is-behind {font-weight:700}
@@ -19,9 +21,9 @@ export function enhanceControls(shadow: ShadowRoot, engine: Pick<HlsDvrEngine, "
       z-index:9;background:#080812c9;padding:5px 12px;border-radius:20px;font-weight:bold}
     @media (pointer:coarse), (max-width:680px) {
       .btp-seek-btn .seek-label {display:none}
-      .btp-icon-btn .seek-icon {display:block;width:30px;height:30px}
-      .btp-controls-left > .btp-icon-btn:first-child {width:58px;height:58px}
-      .btp-controls-left > .btp-icon-btn:first-child svg {width:28px;height:28px}
+      .btp-icon-btn .seek-icon {display:block;width:23px;height:23px}
+      .btp-controls-left > .btp-icon-btn:first-child {width:44px;height:44px}
+      .btp-controls-left > .btp-icon-btn:first-child svg {width:21px;height:21px}
       .btp-click-surface {touch-action:none}
       .btp-timeline {height:28px}
       .btp-error-overlay {overflow:auto}
@@ -32,16 +34,23 @@ export function enhanceControls(shadow: ShadowRoot, engine: Pick<HlsDvrEngine, "
         background:linear-gradient(#0005,transparent 30%,transparent 55%,#000b)}
       .btp-root:not(.btp-idle) .btp-controls-bar > * {pointer-events:auto}
       .btp-controls-left > .btp-icon-btn {position:absolute;top:44%;left:50%;transform:translate(-50%,-50%);
-        background:#09091199;backdrop-filter:blur(8px);border:1px solid #ffffff24;border-radius:50%;width:50px;height:50px}
-      .btp-controls-left > :nth-child(2) {left:calc(50% - 78px)}
-      .btp-controls-left > :nth-child(3) {left:calc(50% + 78px)}
+        background:#09091199;backdrop-filter:blur(8px);border:1px solid #ffffff24;border-radius:50%;width:38px;height:38px;min-width:38px;min-height:38px;padding:0}
+      .btp-controls-left > :nth-child(2) {left:calc(50% - 62px)}
+      .btp-controls-left > :nth-child(3) {left:calc(50% + 62px)}
       .btp-controls-row {gap:0}
       .btp-volume-group {min-width:44px}
       .btp-live-pill {box-shadow:0 2px 10px #0003}
       .btp-controls-right {gap:3px}
       .btp-icon-btn,.btp-text-btn,.touch-lock {min-width:44px;min-height:44px}
-      .btp-controls-right > :nth-child(4),.btp-volume-slider,.btp-time-display,.btp-btn-label {display:none}
-      .btp-live-pill {position:absolute;top:max(8px,env(safe-area-inset-top));left:max(10px,env(safe-area-inset-left));height:44px}
+      .btp-volume-slider,.btp-time-display,.btp-btn-label {display:none}
+      .btp-controls-bar .btp-live-pill {
+        position:absolute;inset:calc(10px + var(--player-top,0px)) auto auto max(10px,env(safe-area-inset-left));
+        transform:none;height:26px;white-space:nowrap;font-size:10px;padding:0 9px;gap:4px;
+      }
+      .btp-live-pill::after,.touch-lock::after,.btp-seek-btn::after {content:"";position:absolute;inset:-8px 0}
+      .btp-controls-right svg,.btp-volume-group svg {width:18px;height:18px}
+      .btp-controls-right {gap:0}
+      .btp-root .touch-lock {top:calc(10px + var(--player-top,0px));min-height:26px;font-size:11px;padding:0 9px}
       .btp-popover {bottom:100%;right:-40px;max-width:75cqw}
       .touch-lock {display:block;position:absolute;right:max(8px,env(safe-area-inset-right));top:max(4px,env(safe-area-inset-top));
         background:#0006;color:white;border:0;border-radius:18px;padding:0 12px}

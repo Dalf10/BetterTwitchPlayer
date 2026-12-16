@@ -1,0 +1,42 @@
+// @vitest-environment jsdom
+import { expect, it, vi } from 'vitest';
+import { setupRailResize } from './shell';
+
+it('resizes with pointer and keyboard and restores the preferred width after a narrow viewport', () => {
+  const rail = document.createElement('nav');
+  rail.id = 'rail';
+  const toggle = document.createElement('button');
+  rail.append(toggle);
+  document.body.append(rail);
+  vi.stubGlobal('innerWidth',1400);
+  localStorage.setItem('btp_rail_width','242');
+  setupRailResize(rail,toggle);
+  const handle = rail.querySelector<HTMLElement>('[role=separator]')!;
+  const width = () => Number(handle.getAttribute('aria-valuenow'));
+  expect(width()).toBe(242);
+  handle.setPointerCapture = vi.fn();
+  const pointer = (clientX:number) => ({pointerId:1,button:0,clientX} as PointerEvent);
+  handle.onpointerdown!(pointer(245));
+  handle.onpointermove!(pointer(303));
+  handle.onlostpointercapture!(pointer(303));
+  expect(width()).toBe(300);
+  expect(document.body.classList.contains('resizing-rail')).toBe(false);
+  const player = vi.fn();
+  window.addEventListener('keydown',player,true);
+  handle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+  expect(player).not.toHaveBeenCalled();
+  expect(width()).toBe(308);
+  toggle.click();
+  expect(width()).toBe(76);
+  toggle.click();
+  expect(width()).toBe(308);
+  vi.stubGlobal('innerWidth',920);
+  window.dispatchEvent(new Event('resize'));
+  expect(width()).toBe(250);
+  expect(localStorage.getItem('btp_rail_width')).toBe('308');
+  vi.stubGlobal('innerWidth',1400);
+  window.dispatchEvent(new Event('resize'));
+  expect(width()).toBe(308);
+  window.removeEventListener('keydown',player,true);
+  vi.unstubAllGlobals();
+});

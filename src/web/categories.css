@@ -1,0 +1,227 @@
+/* Category Directory & Detail View */
+.btp-dir-shell {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.btp-dir-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.btp-dir-search {
+  flex: 1 1 240px;
+  min-width: 0;
+  height: 42px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid #ffffff20;
+  background: #171625;
+  color: inherit;
+  font: 500 14px var(--sans, system-ui);
+}
+
+.btp-dir-search:focus {
+  outline: none;
+  border-color: var(--glow);
+  box-shadow: 0 0 0 2px var(--tint);
+}
+
+.btp-dir-select {
+  height: 42px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid #ffffff20;
+  background: #1b192a;
+  color: inherit;
+  font: 600 13.5px var(--sans, system-ui);
+  cursor: pointer;
+}
+
+.btp-dir-select:focus-visible {
+  outline: 2px solid var(--glow);
+}
+
+.btp-dir-games-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 16px;
+}
+
+.btp-dir-media-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 18px;
+}
+
+.btp-dir-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 17px;
+  background: linear-gradient(135deg, var(--tint), #13121d 65%);
+  border: 1px solid var(--line);
+}
+
+.btp-dir-back {
+  width: fit-content;
+  font-size: 13px;
+  padding: 7px 12px;
+  border-radius: 10px;
+}
+
+.btp-dir-hero-main {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  min-width: 0;
+}
+
+.btp-dir-hero-art {
+  width: 72px;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px #0007;
+  flex: none;
+}
+
+.btp-dir-hero-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.btp-dir-hero-copy small {
+  color: var(--glow);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.btp-dir-hero-copy h2 {
+  margin: 0;
+  font: 750 22px/1.2 var(--display, system-ui);
+}
+
+.btp-dir-hero-copy p {
+  margin: 0;
+  color: #bcb8d2;
+  font-size: 13.5px;
+}
+
+.btp-dir-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.btp-dir-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 13px;
+  background: #141320;
+  border: 1px solid var(--line);
+}
+
+.btp-dir-tabs button {
+  padding: 7px 14px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #c8c4dc;
+  font: 650 13px var(--sans, system-ui);
+  cursor: pointer;
+  transition: background 0.16s, color 0.16s;
+}
+
+.btp-dir-tabs button:hover {
+  color: #fff;
+  background: #ffffff0c;
+}
+
+.btp-dir-tabs button.is-active {
+  background: var(--tint);
+  color: var(--glow);
+  box-shadow: inset 0 0 0 1px var(--rim);
+}
+
+.btp-dir-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.btp-dir-footer {
+  display: flex;
+  justify-content: center;
+  padding-top: 6px;
+}
+
+.btp-dir-more-btn {
+  padding: 10px 20px;
+  border-radius: 12px;
+  font-weight: 650;
+}
+
+.btp-card-clip-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #141222d9;
+  border: 1px solid var(--rim);
+  color: var(--glow);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+@media (max-width: 640px) {
+  .btp-dir-games-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .btp-dir-media-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .btp-dir-hero {
+    padding: 14px;
+  }
+  .btp-dir-hero-art {
+    width: 56px;
+  }
+  .btp-dir-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .btp-dir-tabs {
+    justify-content: space-between;
+  }
+  .btp-dir-tabs button {
+    flex: 1;
+    text-align: center;
+    padding: 8px 6px;
+    font-size: 12.5px;
+  }
+  .btp-dir-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

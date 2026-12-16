@@ -169,6 +169,22 @@ async function buildWebApp() {
   fs.mkdirSync(webIconsDir, { recursive: true });
 
   await esbuild.build({
+    // Retain IRC metadata for the sidebar only. The extension's parser drops
+    // these tags. Keep using its connection, parsing and reconnection logic.
+    plugins: [{
+      name: 'web-chat-badges',
+      setup(build) {
+        build.onLoad({filter: /[\\/]twitch-irc-chat\.ts$/}, ({path}) => {
+          const source = fs.readFileSync(path, 'utf8');
+          const marker = 'badges: [],';
+          if (source.split(marker).length !== 2) throw Error('Check web badge adapter against IRC parser');
+          return {
+            loader: 'ts',
+            contents: source.replace(marker, marker + " webBadgeKeys: tags.badges?.split(',') ?? [],"),
+          };
+        });
+      },
+    }],
     entryPoints: [path.join(webSrcDir, 'main.ts')],
     outfile: path.join(distWebDir, 'app.js'),
     bundle: true,
@@ -179,7 +195,11 @@ async function buildWebApp() {
     sourcemap: false,
   });
 
-  for (const asset of ['index.html', 'web.css', 'manifest.webmanifest', 'sw.js']) {
+  const styles = ['web.css', 'profile.css', 'categories.css']
+    .map(file => fs.readFileSync(path.join(webSrcDir, file), 'utf8'));
+  fs.writeFileSync(path.join(distWebDir, 'web.css'), styles.join('\n'));
+
+  for (const asset of ['index.html', 'manifest.webmanifest', 'sw.js']) {
     fs.copyFileSync(path.join(webSrcDir, asset), path.join(distWebDir, asset));
   }
 

@@ -11,7 +11,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="apple-mobile-web-app-status-bar-style"
-      content="black-translucent"
+      content="black"
     />
     <meta name="apple-mobile-web-app-title" content="BetterTwitchPlayer" />
     <title>BetterTwitchPlayer</title>
@@ -235,8 +235,10 @@
                 <input id="btp-landing-input" type="search" placeholder="Filtra cronologia" aria-label="Filtra cronologia">
                 <span id="btp-landing-error" role="status" hidden>Nessun risultato</span>
               </form>
+              <section id="favorites" hidden><h2>I più guardati</h2><div></div></section>
               <div id="following-strip"></div>
               <div id="featured"></div><div id="resume"></div>
+              <section id="my-live" hidden><h2>Seguiti in diretta</h2><div class="btp-browse-grid"></div></section>
 
               <div
                 id="btp-landing-recents-wrap"
@@ -342,6 +344,20 @@
                   </a>
                 </div>
 
+                <div id="result-tools" hidden>
+                  <select id="result-kind" aria-label="Tipo di risultato">
+                    <option value="all">Tutto</option><option value="live">In diretta</option>
+                    <option value="channels">Canali</option><option value="games">Categorie</option>
+                  </select>
+                  <select id="result-order" aria-label="Ordina per">
+                    <option value="default">Rilevanza</option>
+                    <option value="high">Più spettatori</option>
+                    <option value="low">Meno spettatori</option>
+                    <option value="new">Live più recenti</option>
+                    <option value="old">Live da più tempo</option>
+                    <option value="name">Nome A–Z</option>
+                  </select>
+                </div>
                 <div
                   id="btp-search-direct-row"
                   class="btp-search-direct-row"
@@ -381,6 +397,7 @@
           aria-label="Informazioni stream"
           hidden
         >
+          <button id="channel-avatar" type="button" aria-label="Profilo del canale"></button>
           <div class="btp-stream-info-left">
             <div class="btp-stream-meta-row">
               <span id="btp-info-badge" class="btp-status-badge is-loading">
@@ -414,6 +431,7 @@
           </div>
         </section>
 
+        <section id="channel-profile" hidden tabindex="-1"></section>
         <section
           id="btp-channel-vods"
           class="btp-channel-vods"

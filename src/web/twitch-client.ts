@@ -34,6 +34,8 @@ export interface HelixGameItem {
 }
 
 export interface HelixSearchChannelItem {
+  viewerCount?: number;
+  previewUrl?: string;
   id: string;
   broadcasterLogin: string;
   displayName: string;
@@ -73,7 +75,7 @@ export class TwitchClientError extends Error {
   }
 }
 
-async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+export async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     credentials: 'same-origin',
     ...init,
@@ -109,11 +111,15 @@ export async function fetchFollowedStreams(): Promise<HelixStreamItem[]> {
   return data.streams ?? [];
 }
 
-export async function fetchTopStreams(options?: {
-  gameId?: string;
-  language?: string;
-  first?: number;
-}): Promise<HelixStreamItem[]> {
+export async function fetchTopStreamsPage(
+  options?: {
+    gameId?: string;
+    language?: string;
+    first?: number;
+    after?: string;
+  },
+  signal?: AbortSignal
+): Promise<{ streams: HelixStreamItem[]; cursor?: string }> {
   const params = new URLSearchParams({ action: 'top-streams' });
   if (options?.gameId) {
     params.set('game_id', options.gameId);
@@ -124,30 +130,75 @@ export async function fetchTopStreams(options?: {
   if (options?.first) {
     params.set('first', String(options.first));
   }
-  const data = await fetchJson<{ streams?: HelixStreamItem[] }>(
-    `/api/helix?${params.toString()}`
+  if (options?.after) {
+    params.set('after', options.after);
+  }
+  const data = await fetchJson<{ streams?: HelixStreamItem[]; cursor?: string }>(
+    `/api/helix?${params.toString()}`,
+    signal ? { signal } : undefined
   );
-  return data.streams ?? [];
+  return {
+    streams: data.streams ?? [],
+    cursor: data.cursor,
+  };
+}
+
+export async function fetchTopStreams(options?: {
+  gameId?: string;
+  language?: string;
+  first?: number;
+  after?: string;
+}): Promise<HelixStreamItem[]> {
+  const page = await fetchTopStreamsPage(options);
+  return page.streams;
+}
+
+export async function fetchTopGamesPage(
+  options?: {
+    first?: number;
+    query?: string;
+    after?: string;
+  },
+  signal?: AbortSignal
+): Promise<{ games: HelixGameItem[]; cursor?: string }> {
+  const params = new URLSearchParams({ action: 'top-games' });
+  if (options?.first) {
+    params.set('first', String(options.first));
+  }
+  if (options?.query) {
+    params.set('q', options.query);
+  }
+  if (options?.after) {
+    params.set('after', options.after);
+  }
+  const data = await fetchJson<{ games?: HelixGameItem[]; cursor?: string }>(
+    `/api/helix?${params.toString()}`,
+    signal ? { signal } : undefined
+  );
+  return {
+    games: data.games ?? [],
+    cursor: data.cursor,
+  };
 }
 
 export async function fetchTopGames(first = 20): Promise<HelixGameItem[]> {
-  const params = new URLSearchParams({
-    action: 'top-games',
-    first: String(first),
-  });
-  const data = await fetchJson<{ games?: HelixGameItem[] }>(
-    `/api/helix?${params.toString()}`
-  );
-  return data.games ?? [];
+  const page = await fetchTopGamesPage({ first });
+  return page.games;
 }
 
-export async function searchTwitch(query: string): Promise<HelixSearchResult> {
+export async function fetchGame(gameId:string): Promise<HelixGameItem|null> {
+  const {game} = await fetchJson<{game:HelixGameItem|null}>('/api/helix?action=game&game_id=' + encodeURIComponent(gameId));
+  return game;
+}
+
+export async function searchTwitch(query: string, preview?: {signal: AbortSignal}): Promise<HelixSearchResult> {
   const params = new URLSearchParams({
     action: 'search',
+    ...(preview ? {preview:'1'} : {}),
     q: query,
   });
   const data = await fetchJson<Partial<HelixSearchResult>>(
-    `/api/helix?${params.toString()}`
+    `/api/helix?${params.toString()}`, preview
   );
   return {
     channels: data.channels ?? [],
@@ -175,4 +226,40 @@ export async function sendChatMessage(broadcasterId: string, message: string): P
     body: JSON.stringify({ broadcasterId, message }),
   });
   if (!result.sent) throw new Error('Invio non confermato');
+}
+
+export interface ChannelProfile {
+  id?: string;
+  banner?: string;
+  joined?: string;
+  live?: HelixStreamItem | null;
+  login: string;
+  name: string;
+  avatar: string;
+  bio: string;
+  type: string;
+  tags: string[];
+  gameId?: string;
+  game?: string;
+}
+
+export async function fetchProfiles(logins: string[], detail = false, signal?:AbortSignal) {
+  if (!logins.length) return [];
+  const data = await fetchJson<{profiles:ChannelProfile[]}>(
+    '/api/helix?action=profiles&logins=' + encodeURIComponent(logins.join(',')) + (detail ? '&detail=1' : ''),
+    {signal}
+  );
+  return data.profiles ?? [];
+}
+
+export function fetchMedia(params:Record<string,string>, signal?:AbortSignal) {
+  const query = new URLSearchParams({...params,action:'media'});
+  return fetchJson<{videos:HelixVideoItem[]; cursor?:string}>('/api/helix?' + query, {signal});
+}
+
+export async function fetchBadges(id: string) {
+  const data = await fetchJson<{badges:Record<string,import('../shared/types').ChatBadge>}>(
+    '/api/helix?action=badges&id=' + encodeURIComponent(id)
+  );
+  return data.badges ?? {};
 }

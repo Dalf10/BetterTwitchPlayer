@@ -1,5 +1,9 @@
+import { mountDirectory } from './categories';
+import { ordered } from './search-order';
 import { ChatComposer } from './chat-composer';
-import { setupShell, byId, button, appendMessage, showOnline, type View } from './shell';
+import { fetchProfiles, fetchBadges } from './twitch-client';
+import { trackPlayback, showProfile, preferredChannels, favorites, clearWatchTime } from './personal';
+import { setupShell, actionIcon, byId, button, appendMessage, showOnline, type View } from './shell';
 import { enhanceControls } from './touch';
 import { ChatHistorySync } from '../content/chat-history';
 import { applyThirdPartyEmotes, buildEmoteMap } from '../content/emote-parser';
@@ -40,14 +44,16 @@ import { PlayerUI } from '../ui/player-ui';
 import { formatDuration } from '../ui/timeline';
 import {
   parseAppLocation,
+  directoryPath,
+  parseDirectory,
   parseUserTargetInput,
   routeToPath,
 } from './route-parser';
 import {
   fetchAuthMe,
+  fetchGame,
   fetchChannelVideos,
   fetchFollowedStreams,
-  fetchTopGames,
   fetchTopStreams,
   type HelixGameItem,
   type HelixSearchChannelItem,
@@ -501,6 +507,15 @@ class BetterTwitchWebApp {
       const state = history.state;
       this.activeBrowseTab = state?.view ?? 'top-streams';
       this.selectedCategory = state?.category ?? null;
+      const directory = parseDirectory(location.pathname);
+      if (directory) {
+        const id = directory.gameId;
+        this.activeBrowseTab = id ? 'top-streams' : 'categories';
+        if (!id) this.selectedCategory = null;
+        else if (this.selectedCategory?.id !== id) {
+          this.selectedCategory = { id, name: '', boxArtUrl: '', igdbId: '' };
+        }
+      }
       this.lastSearchQuery = state?.query ?? '';
       this.targetInputEl.value = this.lastSearchQuery;
       this.pendingSearchNavigation = this.activeBrowseTab === 'search';
@@ -541,7 +556,7 @@ class BetterTwitchWebApp {
       this.activeBrowseTab = view;
       this.lastSearchQuery = '';
       this.navigateToRoute({ kind: 'none' });
-    }, channel => this.navigateToRoute({ kind: 'live', channel }));
+    }, channel => this.navigateToRoute({ kind: 'live', channel }), game => this.openCategory(game));
     const restore = button('Espandi', () => {
       const current = this.currentRoute;
       this.navigateToRoute(current.kind === 'vod' ? {...current,startSeconds:0} : current);
@@ -581,9 +596,18 @@ class BetterTwitchWebApp {
     toggle.id = 'toggle-chat';
     byId('hide-chat').onclick = () => { chat.hidden = true; };
     document.querySelector('.btp-stream-info-actions')!.prepend(toggle);
-    document.querySelector('.btp-stream-info-actions')!.prepend(
-      Object.assign(button('Riduci', () => this.navigateToRoute({ kind: 'none' })), {className:'btp-info-btn'})
-    );
+    const mini = button('', () => this.navigateToRoute({kind:'none'}));
+    mini.className = 'btp-info-btn';
+    toggle.before(mini);
+    actionIcon(mini,'Riduci a mini player','M3 4h18v16H3z M12 11h6v6h-6z');
+    actionIcon(toggle,'Chat','M3 4h18v13H10l-5 4v-4H3z M8 9h8 M8 12h5');
+    actionIcon(byId('btp-reload-btn'),'Ricarica stream','M20 10a8 8 0 1 0-1 7 M20 4v6h-6');
+    actionIcon(this.twitchLinkEl,'Apri su Twitch','M14 3h7v7 M21 3 10 14 M10 5H4v15h15v-6');
+    byId('channel-avatar').onclick = this.infoChannelEl.onclick = () => {
+      this.selectWatchPanel('Info');
+      byId('channel-profile').focus({preventScroll:true});
+      byId('channel-profile').scrollIntoView({block:'nearest', behavior:'smooth'});
+    };
   }
 
   private setMini(enabled: boolean) {
@@ -636,11 +660,53 @@ class BetterTwitchWebApp {
     }
   }
 
+  private online: HelixStreamItem[] = [];
+  private onlineReady = false;
+  private stopTracking?: () => void;
+  private badges?: ReturnType<typeof fetchBadges>;
+
+  private async loadHome(seq: number) {
+    // Initial auth and follows are still loading. populateOnline triggers the first render.
+    if (!this.onlineReady) return;
+    const {logins,counts} = preferredChannels(this.recentTargets.flatMap(r =>
+      r.channel ? [r.channel.toLowerCase()] : []));
+    const profiles = await fetchProfiles(logins).catch(() => []);
+    if (seq !== this.browseLoadSeq || !this.browsing) return;
+    const followed = [...this.online].sort((a,b) =>
+      (counts[b.userLogin] || 0) - (counts[a.userLogin] || 0));
+    favorites(logins,counts,profiles,followed,channel => this.navigateToRoute({kind:'live',channel}));
+    const row = byId('my-live');
+    row.hidden = followed.length < 2;
+    row.querySelector('div')!.replaceChildren(...followed.slice(1,9).map(s => this.createStreamCard(s)));
+    const category = logins.map(login => profiles.find(p => p.login === login)).find(p => p?.gameId);
+    const gameId = category?.gameId || followed.find(s => s.gameId)?.gameId;
+    const game = category?.game || followed.find(s => s.gameId)?.gameName;
+    if (followed.length) this.feature(followed.slice(0,5));
+    const exclude = new Set([...logins,...followed.map(s => s.userLogin)]);
+    const discover = (list: HelixStreamItem[]) => list.filter(s => !exclude.has(s.userLogin));
+    let matches = gameId ? discover(await fetchTopStreams({gameId,first:24}).catch(() => [])) : [];
+    const targeted = matches.length > 0;
+    if (!targeted) {
+      const popular = await fetchTopStreams({language:'it',first:24});
+      matches = discover(popular);
+      if (!followed.length && !matches.length) matches = popular;
+    }
+    if (seq !== this.browseLoadSeq || !this.browsing) return;
+    byId('view-title').textContent = targeted ? 'Potrebbero piacerti · ' + game : 'In diretta in italiano';
+    if (!followed.length && matches.length) this.feature(matches.splice(0,1));
+    this.setBrowseStatus(matches.length || followed.length || byId('featured').childElementCount ? null : 'Nessuna diretta disponibile.');
+    this.browseGridEl.replaceChildren(...matches.slice(0,12).map(s => this.createStreamCard(s)));
+  }
+
   private async populateOnline() {
     const auth = this.authState;
     const streams = auth.authenticated ? await fetchFollowedStreams().catch(() => []) : [];
-    if (auth === this.authState)
-      showOnline(streams, s => this.navigateToRoute({kind:'live', channel:s.userLogin}));
+    if (auth !== this.authState) return;
+    this.onlineReady = true;
+    this.online = streams;
+    showOnline(streams, s => this.navigateToRoute({kind:'live', channel:s.userLogin}));
+    if (this.browsing && this.activeBrowseTab === 'top-streams' && !this.selectedCategory)
+      void this.loadActiveBrowseTab();
   }
 
   private feature(streams: HelixStreamItem[]) {
@@ -805,6 +871,7 @@ class BetterTwitchWebApp {
     });
 
     this.clearRecentsBtn.addEventListener('click', () => {
+      clearWatchTime();
       this.recentTargets = [];
       saveRecentTargets([]);
       this.renderRecentTargets();
@@ -854,12 +921,15 @@ class BetterTwitchWebApp {
 
     this.categoryFilterClearBtn.addEventListener('click', () => {
       this.selectedCategory = null;
-      this.activeBrowseTab = 'top-streams';
+      this.activeBrowseTab = 'categories';
       this.navigateToRoute({kind:'none'});
     });
 
     this.browseRefreshBtn.addEventListener('click', () => {
-      if (this.activeBrowseTab !== 'followed') void this.populateOnline();
+      if (this.activeBrowseTab !== 'followed') {
+        void this.populateOnline();
+        if (this.activeBrowseTab === 'top-streams' && !this.selectedCategory) return;
+      }
       void this.loadActiveBrowseTab();
     });
   }
@@ -908,15 +978,41 @@ class BetterTwitchWebApp {
     return `Impossibile caricare i dati da Twitch (${detail}). Puoi comunque aprire direttamente un canale o VOD dalla barra sopra.`;
   }
 
+  private closeDirectory?: () => void;
+
   private async loadActiveBrowseTab(): Promise<void> {
     if (!this.browsing) {
       return;
     }
 
+    this.closeDirectory?.();
+    this.closeDirectory = undefined;
     const seq = ++this.browseLoadSeq;
     const tab = this.activeBrowseTab;
+    if (tab === 'top-streams' && this.selectedCategory && !this.selectedCategory.name) {
+      this.browseGridEl.replaceChildren();
+      this.setBrowseStatus('Caricamento categoria…');
+      try {
+        const game = await fetchGame(this.selectedCategory.id);
+        if (!this.browsing || seq !== this.browseLoadSeq) return;
+        if (!game) {
+          this.selectedCategory = null;
+          this.activeBrowseTab = 'categories';
+          history.replaceState(null, '', directoryPath());
+          return this.loadActiveBrowseTab();
+        }
+        this.selectedCategory = game;
+      } catch (error) {
+        if (this.browsing && seq === this.browseLoadSeq) this.setBrowseStatus(this.formatBrowseError(error), true);
+        return;
+      }
+    }
+    byId('result-tools').hidden = true;
+    this.searchDirectRowEl.hidden = true;
     this.syncBrowseTabButtons();
     byId('featured').replaceChildren();
+    byId('favorites').hidden = byId('my-live').hidden = true;
+    byId('browse').classList.toggle('home', tab === 'top-streams' && !this.selectedCategory);
     byId('browse').dataset.view = tab;
     const titles = {
       'top-streams': 'In diretta', followed: 'Canali seguiti', categories: 'Categorie',
@@ -972,52 +1068,30 @@ class BetterTwitchWebApp {
       return;
     }
 
-    if (tab === 'top-streams') {
-      this.browseGridEl.replaceChildren();
-      const catLabel = this.selectedCategory ? ` per ${this.selectedCategory.name}` : '';
-      this.setBrowseStatus(`Caricamento stream live${catLabel}...`);
-      try {
-        const streams = await fetchTopStreams({
-          gameId: this.selectedCategory?.id,
-          first: 24,
-        });
-        if (seq !== this.browseLoadSeq || !this.browsing) {
-          return;
-        }
-        if (streams.length === 0) {
-          this.setBrowseStatus('Nessuno stream live trovato al momento.');
-          return;
-        }
-        this.setBrowseStatus(null);
-        this.renderStreamCards(this.browseGridEl, streams);
-      } catch (err) {
-        if (seq !== this.browseLoadSeq || !this.browsing) {
-          return;
-        }
-        this.setBrowseStatus(this.formatBrowseError(err), true);
-      }
+    if (tab === 'categories' || (tab === 'top-streams' && this.selectedCategory)) {
+      this.categoryFilterEl.hidden = true;
+      byId('view-title').textContent = this.selectedCategory?.name || 'Categorie';
+      byId('browse').dataset.view = 'categories';
+      document.querySelectorAll<HTMLElement>('#rail [data-view]').forEach(el =>
+        el.classList.toggle('selected',el.dataset.view === 'categories'));
+      this.closeDirectory = mountDirectory(this.selectedCategory, this.browseGridEl, {
+        stream: stream => this.createStreamCard(stream),
+        game: game => this.createCategoryCard(game),
+        video: (video,clip) => this.createVodCard(video,clip),
+        close: () => this.categoryFilterClearBtn.click(),
+        status: (text,error) => this.setBrowseStatus(text,error),
+      });
       return;
     }
 
-    if (tab === 'categories') {
+    if (tab === 'top-streams') {
       this.browseGridEl.replaceChildren();
-      this.setBrowseStatus('Caricamento categorie popolari...');
+      this.setBrowseStatus('Caricamento stream live...');
       try {
-        const games = await fetchTopGames(24);
-        if (seq !== this.browseLoadSeq || !this.browsing) {
-          return;
-        }
-        if (games.length === 0) {
-          this.setBrowseStatus('Nessuna categoria disponibile.');
-          return;
-        }
-        this.setBrowseStatus(null);
-        this.renderCategoryCards(this.browseGridEl, games);
+        await this.loadHome(seq);
       } catch (err) {
-        if (seq !== this.browseLoadSeq || !this.browsing) {
-          return;
-        }
-        this.setBrowseStatus(this.formatBrowseError(err), true);
+        if (seq === this.browseLoadSeq && this.browsing)
+          this.setBrowseStatus(this.formatBrowseError(err), true);
       }
       return;
     }
@@ -1043,7 +1117,14 @@ class BetterTwitchWebApp {
         return;
       }
       this.setBrowseStatus(null);
-      this.renderSearchResults(results.channels, results.categories);
+      this.resultTools(true, (kind,order) => {
+        this.searchDirectRowEl.hidden = kind === 'games' || kind === 'live' || !this.searchDirectBtn.onclick;
+        const channels = kind === 'games' ? [] : results.channels.filter(ch => kind !== 'live' || ch.isLive);
+        const games = kind === 'all' || kind === 'games' ? [...results.categories] : [];
+        if (order === 'name') games.sort((a,b) => a.name.localeCompare(b.name,'it'));
+        this.setBrowseStatus(channels.length || games.length ? null : 'Nessun risultato con questi filtri.');
+        this.renderSearchResults(ordered(channels,order),games);
+      });
     } catch (err) {
       if (seq !== this.browseLoadSeq || !this.browsing) {
         return;
@@ -1120,26 +1201,45 @@ class BetterTwitchWebApp {
     return card;
   }
 
+  private resultTools(search: boolean, draw: (kind:string, order:string) => void) {
+    const kind = byId('result-kind') as HTMLSelectElement;
+    const order = byId('result-order') as HTMLSelectElement;
+    byId('result-tools').hidden = false;
+    kind.hidden = !search;
+    kind.value = 'all';
+    order.value = 'default';
+    order.options[0].textContent = search ? 'Rilevanza' : 'Ordine Twitch';
+    const refresh = () => {
+      const categories = kind.value === 'games';
+      for (const opt of order.options) opt.disabled = categories && !['default','name'].includes(opt.value);
+      if (order.selectedOptions[0].disabled) order.value = 'default';
+      draw(kind.value,order.value);
+    };
+    kind.onchange = order.onchange = refresh;
+    refresh();
+  }
+
   private renderStreamCards(container: HTMLElement, streams: HelixStreamItem[]): void {
-    if (this.activeBrowseTab === 'top-streams' && !this.selectedCategory && streams.length) {
-      this.feature(streams.slice(0,5));
-      streams = streams.slice(1);
-    }
     if (this.activeBrowseTab === 'followed') {
+      this.online = streams;
       showOnline(streams, s => this.navigateToRoute({ kind:'live',channel:s.userLogin }));
     }
-    container.replaceChildren(...streams.map((s) => this.createStreamCard(s)));
+    this.resultTools(false, (_,order) =>
+      container.replaceChildren(...ordered(streams,order).map(s => this.createStreamCard(s))));
+  }
+
+  private openCategory(game: HelixGameItem) {
+    this.selectedCategory = game;
+    this.activeBrowseTab = 'top-streams';
+    this.lastSearchQuery = '';
+    this.navigateToRoute({kind:'none'});
   }
 
   private createCategoryCard(game: HelixGameItem): HTMLButtonElement {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'btp-category-card';
-    card.addEventListener('click', () => {
-      this.selectedCategory = game;
-      this.activeBrowseTab = 'top-streams';
-      this.navigateToRoute({kind:'none'});
-    });
+    card.addEventListener('click', () => this.openCategory(game));
 
     const artWrap = document.createElement('div');
     artWrap.className = 'btp-category-art-wrap';
@@ -1160,10 +1260,6 @@ class BetterTwitchWebApp {
 
     card.append(artWrap, name);
     return card;
-  }
-
-  private renderCategoryCards(container: HTMLElement, games: HelixGameItem[]): void {
-    container.replaceChildren(...games.map((g) => this.createCategoryCard(g)));
   }
 
   private createSearchChannelCard(ch: HelixSearchChannelItem): HTMLButtonElement {
@@ -1210,6 +1306,9 @@ class BetterTwitchWebApp {
       ? `@${ch.broadcasterLogin}${ch.gameName ? ` · ${ch.gameName}` : ''}`
       : `@${ch.broadcasterLogin} · Offline`;
 
+    if (ch.isLive && ch.viewerCount != null) {
+      loginMeta.textContent += ' · ' + formatViewerCount(ch.viewerCount) + ' spettatori';
+    }
     info.append(title, loginMeta);
     if (ch.title) {
       const desc = document.createElement('span');
@@ -1219,6 +1318,24 @@ class BetterTwitchWebApp {
       info.appendChild(desc);
     }
 
+    if (ch.isLive && ch.previewUrl?.startsWith('https://')) {
+      const preview = new Image();
+      preview.className = 'search-frame';
+      preview.alt = '';
+      preview.loading = 'lazy';
+      preview.onerror = () => preview.remove();
+      preview.src = ch.previewUrl;
+      card.append(preview);
+    } else if (!ch.isLive) {
+      const offline = document.createElement('div');
+      offline.className = 'search-offline';
+      const portrait = avatarWrap.querySelector('img')?.cloneNode() as HTMLImageElement | undefined;
+      if (portrait) {
+        portrait.alt = '';
+        offline.append(portrait);
+      }
+      card.append(offline);
+    }
     card.append(avatarWrap, info);
     return card;
   }
@@ -1254,11 +1371,15 @@ class BetterTwitchWebApp {
     this.browseGridEl.replaceChildren(fragment);
   }
 
-  private createVodCard(video: HelixVideoItem): HTMLButtonElement {
+  private createVodCard(video: HelixVideoItem, isClip = false): HTMLButtonElement {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'btp-stream-card';
     card.addEventListener('click', () => {
+      if (isClip && isSafeHttpUrl(video.url)) {
+        window.open(video.url, '_blank', 'noopener,noreferrer');
+        return;
+      }
       this.navigateToRoute({ kind: 'vod', vodId: video.id, startSeconds: 0 });
     });
 
@@ -1269,9 +1390,16 @@ class BetterTwitchWebApp {
       const img = document.createElement('img');
       img.className = 'btp-card-thumb';
       img.src = video.thumbnailUrl;
-      img.alt = video.title || `VOD ${video.id}`;
+      img.alt = video.title || (isClip ? `Clip ${video.id}` : `VOD ${video.id}`);
       img.loading = 'lazy';
       thumbWrap.appendChild(img);
+    }
+
+    if (isClip) {
+      const clipBadge = document.createElement('span');
+      clipBadge.className = 'btp-card-clip-badge';
+      clipBadge.textContent = 'CLIP';
+      thumbWrap.appendChild(clipBadge);
     }
 
     const durationLabel = formatHelixDuration(video.duration);
@@ -1913,7 +2041,9 @@ class BetterTwitchWebApp {
   }
 
   private navigateToRoute(route: TwitchRoute): void {
-    const nextPath = routeToPath(route);
+    const nextPath = route.kind === 'none' && (this.activeBrowseTab === 'categories' || this.selectedCategory)
+      ? directoryPath(this.selectedCategory?.id)
+      : routeToPath(route);
     const currentPath = `${window.location.pathname}${window.location.search}`;
     const state = route.kind === 'none' ? {
       view: this.activeBrowseTab, category: this.selectedCategory, query: this.lastSearchQuery
@@ -2157,6 +2287,7 @@ class BetterTwitchWebApp {
     this.infoBadgeEl.className = 'btp-status-badge';
     this.infoBadgeTextEl.textContent = 'OFFLINE';
     this.infoChannelEl.textContent = channel;
+    void showProfile(channel, this.online, this.getProfileCallbacks());
     this.infoExtraEl.hidden = true;
     this.infoTitleEl.textContent = 'Nessuna diretta attiva su questo canale.';
     this.twitchLinkEl.href = `https://www.twitch.tv/${encodeURIComponent(channel)}`;
@@ -2193,6 +2324,8 @@ class BetterTwitchWebApp {
     this.infoBadgeEl.className = 'btp-status-badge is-live';
     this.infoBadgeTextEl.textContent = 'LIVE';
     this.infoChannelEl.textContent = info.channel;
+    this.attachChannel(info.channel);
+    if (info.channelUserId) this.badges = fetchBadges(info.channelUserId).catch(() => ({}));
     this.infoTitleEl.textContent = info.title || 'Diretta live';
     this.infoExtraEl.hidden = false;
     this.infoExtraEl.textContent = info.vodAvailable
@@ -2202,7 +2335,22 @@ class BetterTwitchWebApp {
     document.title = `${info.channel} — BetterTwitchPlayer`;
   }
 
+  private getProfileCallbacks() {
+    return {
+      renderVideo: (video: HelixVideoItem, isClip = false) => this.createVodCard(video, isClip),
+      onWatchLive: (ch: string) => this.navigateToRoute({ kind: 'live', channel: ch }),
+      onSelectCategory: (game: HelixGameItem) => this.openCategory(game),
+    };
+  }
+
+  private attachChannel(channel: string) {
+    void showProfile(channel, this.online, this.getProfileCallbacks());
+    this.stopTracking?.();
+    if (this.ui && channel) this.stopTracking = trackPlayback(this.ui.getVideoElement(),channel);
+  }
+
   private updateStreamInfoVod(info: VodStreamInfo): void {
+    this.attachChannel(info.channel || '');
     this.streamInfoEl.hidden = false;
     this.infoBadgeEl.className = 'btp-status-badge is-vod';
     this.infoBadgeTextEl.textContent = 'VOD';
@@ -2321,6 +2469,11 @@ class BetterTwitchWebApp {
   }
 
   private teardownSession(): void {
+    this.stopTracking?.();
+    this.stopTracking = undefined;
+    this.badges = undefined;
+    void showProfile();
+    document.body.classList.remove('btp-web-theater');
     this.composer.setLive();
     byId('messages').replaceChildren();
     this.persistActiveVodProgress(true);
@@ -2550,7 +2703,11 @@ class BetterTwitchWebApp {
           if (this.isCssFullscreen) {
             this.ui?.setCssFullscreen(false);
           }
-          document.body.classList.toggle('btp-web-theater');
+          const theater = document.body.classList.toggle('btp-web-theater');
+          if (theater && matchMedia('(max-width:900px)').matches) this.selectWatchPanel('Chat');
+          this.playerMountEl.shadowRoot?.querySelector('[aria-label="Modalità Teatro"]')
+            ?.setAttribute('aria-pressed',String(theater));
+          window.scrollTo(0,0);
         },
         onCssFullscreenChange: (active) => {
           this.setWebCssFullscreen(active);
@@ -2585,7 +2742,7 @@ class BetterTwitchWebApp {
           return;
         }
         const enriched = this.enrichChatMessage(msg);
-        appendMessage(enriched);
+        appendMessage(enriched,this.badges);
         this.ui.pushChatMessage(enriched);
       },
       onClear: () => {

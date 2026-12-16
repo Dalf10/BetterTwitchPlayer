@@ -75,3 +75,15 @@ it('renders chat as text and bounds the sidebar history', () => {
   expect(log.querySelector('script')).toBeNull();
   expect(log.textContent).toContain('<script>hello</script>');
 });
+
+it('inserts resolved badges before the author only in the chat log',async () => {
+  const log = document.createElement('div');
+  log.id = 'messages';
+  document.body.append(log);
+  appendMessage({id:'m',timestampMs:1,author:'Viewer',authorColor:'#fff',badges:[],
+    webBadgeKeys:['missing/2','moderator/1'],fragments:[{type:'text',text:'Hi'}]},
+    Promise.resolve({'moderator/1':{src:'https://example.test/mod',alt:'Moderatore'}}));
+  await Promise.resolve();
+  expect(log.querySelector('img + b')?.textContent?.trim()).toBe('Viewer');
+  expect(log.querySelector('img')?.alt).toBe('Moderatore');
+});

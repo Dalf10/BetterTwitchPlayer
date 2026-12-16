@@ -178,3 +178,13 @@ export function parseUserTargetInput(raw: string): TwitchRoute | null {
 
   return null;
 }
+
+/** A category link must work even outside the tab that created its history entry. */
+export function directoryPath(id?: string): string {
+  return id ? '/directory/category/' + encodeURIComponent(id) : '/directory';
+}
+
+export function parseDirectory(path: string) {
+  const match = /^\/directory(?:\/category\/(\d{1,20}))?\/?$/i.exec(path);
+  return match ? { gameId: match[1] || null } : null;
+}

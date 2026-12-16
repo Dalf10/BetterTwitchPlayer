@@ -57,6 +57,7 @@ interface HelixVideoRaw {
 
 interface HelixListResponse<T> {
   data?: T[];
+  pagination?: {cursor?: string};
 }
 
 function formatThumbnailUrl(
@@ -156,6 +157,66 @@ export default async function handler(
 
   try {
     switch (action) {
+      case 'profiles': {
+        const logins = (getQueryParam(req, 'logins') || '').toLowerCase().split(',');
+        if (logins.length > 10 || logins.some(login => !/^\w{1,25}$/.test(login))) {
+          res.status(400).json({ error: 'Invalid channels' });
+          return;
+        }
+        const token = await resolveBestToken(req, res);
+        type User = { id:string; login:string; display_name:string; description:string;
+          profile_image_url:string; broadcaster_type:string; offline_image_url:string; created_at:string };
+        type Channel = { broadcaster_id:string; game_id:string; game_name:string; tags:string[] };
+        const users = await helixGet<HelixListResponse<User>>('/users', {login:logins}, token);
+        const ids = (users.data ?? []).map(user => user.id);
+        const [channels,streams] = await Promise.all([
+          ids.length ? helixGet<HelixListResponse<Channel>>(
+            '/channels', {broadcaster_id:ids}, token
+          ).catch(() => null) : null,
+          ids.length && getQueryParam(req,'detail') === '1' ? helixGet<HelixListResponse<HelixStreamRaw>>(
+            '/streams', {user_id:ids}, token
+          ).catch(() => null) : null,
+        ]);
+        res.status(200).json({profiles: (users.data ?? []).map(user => {
+          const channel = channels?.data?.find(c => c.broadcaster_id === user.id);
+          const stream = streams?.data?.find(s => s.user_id === user.id);
+          return {
+            id:user.id, banner:user.offline_image_url, joined:user.created_at,
+            live:stream ? normalizeStream(stream) : streams ? null : undefined,
+            login:user.login, name:user.display_name, avatar:user.profile_image_url,
+            bio:user.description, type:user.broadcaster_type, tags:channel?.tags || [],
+            gameId:channel?.game_id, game:channel?.game_name,
+          };
+        })});
+        return;
+      }
+
+      case 'badges': {
+        const id = getQueryParam(req, 'id');
+        if (!id || !/^\d+$/.test(id)) {
+          res.status(400).json({error:'Invalid channel ID'});
+          return;
+        }
+        const token = await resolveBestToken(req, res);
+        type SetData = HelixListResponse<{set_id:string; versions:{
+          id:string; image_url_2x:string; title:string;
+        }[]}>;
+        const sets = await Promise.all([
+          helixGet<SetData>('/chat/badges/global', {}, token).catch(() => null),
+          helixGet<SetData>('/chat/badges', {broadcaster_id:id}, token).catch(() => null),
+        ]);
+        const badges: Record<string,{src:string;alt:string}> = {};
+        for (const result of sets) {
+          for (const set of result?.data ?? []) {
+            for (const version of set.versions) {
+              badges[set.set_id + '/' + version.id] = {src:version.image_url_2x,alt:version.title || set.set_id};
+            }
+          }
+        }
+        res.status(200).json({badges});
+        return;
+      }
+
       case 'followed-streams': {
         const session = await getUserSession(req, res);
         if (!session) {
@@ -191,12 +252,26 @@ export default async function handler(
         );
         const result = await helixGet<HelixListResponse<HelixStreamRaw>>(
           '/streams',
-          { first, game_id: gameId, language },
+          { first, game_id: gameId, language: language || undefined, after:getQueryParam(req,'after') || undefined },
           token
         );
         res.status(200).json({
           streams: (result.data ?? []).map(normalizeStream),
+          cursor:result.pagination?.cursor,
         });
+        return;
+      }
+
+      case 'game': {
+        const id = getQueryParam(req,'game_id');
+        if (!id || !/^\d+$/.test(id)) {
+          res.status(400).json({error:'Invalid game ID'});
+          return;
+        }
+        const token = await resolveBestToken(req, res);
+        const result = await helixGet<HelixListResponse<HelixGameRaw>>('/games',{id},token);
+        const game = result.data?.[0];
+        res.status(200).json({game:game ? normalizeGame(game) : null});
         return;
       }
 
@@ -208,13 +283,15 @@ export default async function handler(
             ? Math.max(1, Math.min(40, Math.floor(rawFirst)))
             : 20
         );
+        const query = getQueryParam(req,'q')?.trim() || undefined;
         const result = await helixGet<HelixListResponse<HelixGameRaw>>(
-          '/games/top',
-          { first },
+          query ? '/search/categories' : '/games/top',
+          { first, query, after:getQueryParam(req,'after') || undefined },
           token
         );
         res.status(200).json({
           games: (result.data ?? []).map(normalizeGame),
+          cursor:result.pagination?.cursor,
         });
         return;
       }
@@ -226,22 +303,73 @@ export default async function handler(
           return;
         }
         const token = await resolveBestToken(req, res);
+        const preview = getQueryParam(req,'preview') === '1';
         const [channelsRes, categoriesRes] = await Promise.all([
           helixGet<HelixListResponse<HelixSearchChannelRaw>>(
             '/search/channels',
-            { query: q, first: '20' },
+            { query: q, first: preview ? '5' : '50' },
             token
           ),
           helixGet<HelixListResponse<HelixGameRaw>>(
             '/search/categories',
-            { query: q, first: '8' },
+            { query: q, first: preview ? '3' : '12' },
             token
           ),
         ]);
+        const channels = (channelsRes.data ?? []).map(normalizeSearchChannel);
+        const ids = channels.filter(ch => ch.isLive).map(ch => ch.id);
+        const live = ids.length ? await helixGet<HelixListResponse<HelixStreamRaw>>(
+          '/streams', {user_id:ids, first:String(ids.length)}, token
+        ).catch(() => null) : null;
+        const streams = new Map(live?.data?.map(s => [s.user_id,normalizeStream(s)]));
         res.status(200).json({
-          channels: (channelsRes.data ?? []).map(normalizeSearchChannel),
+          channels: channels.map(ch => {
+            const stream = streams.get(ch.id);
+            return {...ch, viewerCount:stream?.viewerCount, previewUrl:stream?.thumbnailUrl};
+          }),
           categories: (categoriesRes.data ?? []).map(normalizeGame),
         });
+        return;
+      }
+
+      case 'media': {
+        const broadcaster = getQueryParam(req,'broadcaster_id');
+        const game = getQueryParam(req,'game_id');
+        const kind = getQueryParam(req,'kind') || 'all';
+        const order = getQueryParam(req,'order') || 'time';
+        const period = getQueryParam(req,'period') || 'all';
+        const after = getQueryParam(req,'after') || undefined;
+        if (!!game === !!broadcaster || !/^\d+$/.test(game || broadcaster || '') ||
+            !['archive','highlight','upload','all','clips'].includes(kind) ||
+            !['time','views','trending'].includes(order) || !['all','1','7','30'].includes(period)) {
+          res.status(400).json({error:'Invalid media query'});
+          return;
+        }
+        const token = await resolveBestToken(req,res);
+        const common = {game_id:game || undefined,first:'24',after};
+        if (kind === 'clips') {
+          type Clip = {id:string; broadcaster_id:string; broadcaster_name:string; title:string;
+            created_at:string; thumbnail_url:string; view_count:number; duration:number; url:string};
+          const end = Date.now();
+          const clips = await helixGet<HelixListResponse<Clip>>('/clips', {
+            ...common, broadcaster_id:broadcaster || undefined,
+            started_at:period === 'all' ? undefined : new Date(end-Number(period)*86400000).toISOString(),
+            ended_at:period === 'all' ? undefined : new Date(end).toISOString(),
+          },token);
+          res.status(200).json({
+            cursor:clips.pagination?.cursor,
+            videos:(clips.data || []).map(c => normalizeVideo({
+              ...c, user_id:c.broadcaster_id, user_name:c.broadcaster_name, user_login:'',
+              published_at:c.created_at, duration:Math.ceil(c.duration)+'s',
+            })),
+          });
+        } else {
+          const periods:Record<string,string> = {'1':'day','7':'week','30':'month',all:'all'};
+          const videos = await helixGet<HelixListResponse<HelixVideoRaw>>('/videos',{
+            ...common, user_id:broadcaster || undefined, type:kind, sort:order, period:periods[period],
+          },token);
+          res.status(200).json({videos:(videos.data || []).map(normalizeVideo),cursor:videos.pagination?.cursor});
+        }
         return;
       }
 

@@ -1,5 +1,5 @@
 import type { ChatMessage } from '../shared/types';
-import { searchTwitch, type HelixStreamItem } from './twitch-client';
+import { searchTwitch, type HelixStreamItem, type HelixGameItem } from './twitch-client';
 
 export const byId = (id: string) => document.getElementById(id)!;
 export type View = 'top-streams' | 'followed' | 'categories' | 'history' | 'search';
@@ -12,7 +12,86 @@ export function button(text: string, action: () => void) {
   return b;
 }
 
-export function setupShell(open: (view: View) => void, launch: (channel: string) => void) {
+export function setupRailResize(rail: HTMLElement, toggle: HTMLButtonElement) {
+  const key = 'btp_rail_width';
+  const min = 76;
+  const expanded = 204;
+  const handle = document.createElement('div');
+  handle.id = 'rail-resize';
+  handle.tabIndex = 0;
+  handle.title = 'Trascina per ridimensionare · Doppio clic per ripristinare';
+  handle.setAttribute('role','separator');
+  handle.setAttribute('aria-orientation','vertical');
+  handle.setAttribute('aria-controls',rail.id);
+  handle.setAttribute('aria-label','Larghezza del menu laterale');
+  handle.setAttribute('aria-valuemin',String(min));
+  rail.append(handle);
+
+  let preferred = 0;
+  try {
+    const saved = Number(localStorage.getItem(key));
+    if (saved >= min && saved <= 480) preferred = saved;
+  } catch { /* Storage may be disabled. */ }
+  let width = expanded;
+  let lastOpen = preferred >= 166 ? preferred : expanded;
+  function render(value = preferred || (window.innerWidth <= 1180 ? min : expanded)) {
+    // Reserve room for the video and chat when the window gets narrower.
+    const max = Math.min(480, Math.max(expanded, window.innerWidth - 670));
+    width = Math.min(max, Math.max(min, Math.round(value)));
+    document.body.style.setProperty('--rail-width', width + 'px');
+    document.body.classList.toggle('compact',width < 166);
+    toggle.setAttribute('aria-expanded',String(width >= 166));
+    handle.setAttribute('aria-valuemax',String(max));
+    handle.setAttribute('aria-valuenow',String(width));
+    handle.setAttribute('aria-valuetext',width + ' pixel');
+  }
+  function save() {
+    preferred = width;
+    if (width >= 166) lastOpen = width;
+    try { localStorage.setItem(key,String(width)); } catch { /* Session only. */ }
+  }
+  toggle.onclick = () => {
+    render(width < 166 ? lastOpen : min);
+    save();
+  };
+  handle.ondblclick = () => { render(expanded); save(); };
+  let drag: {id:number; offset:number} | undefined;
+  handle.onpointerdown = e => {
+    if (e.button !== 0 || drag) return;
+    handle.setPointerCapture(e.pointerId);
+    drag = {id:e.pointerId,offset:e.clientX-width};
+    document.body.classList.add('resizing-rail');
+  };
+  handle.onpointermove = e => {
+    if (drag?.id === e.pointerId) render(e.clientX-drag.offset);
+  };
+  handle.onlostpointercapture = e => {
+    if (drag?.id !== e.pointerId) return;
+    drag = undefined;
+    document.body.classList.remove('resizing-rail');
+    save();
+  };
+  // Capture before the player's global shortcuts so resizing never seeks.
+  window.addEventListener('keydown', e => {
+    if (e.target !== handle || e.altKey || e.ctrlKey || e.metaKey) return;
+    const step = e.shiftKey ? 32 : 8;
+    switch (e.key) {
+      case 'ArrowLeft': render(width-step); break;
+      case 'ArrowRight': render(width+step); break;
+      case 'Home': render(min); break;
+      case 'End': render(480); break;
+      case 'Enter': toggle.click(); break;
+      default: return;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    save();
+  },true);
+  window.addEventListener('resize', () => render());
+  render();
+}
+
+export function setupShell(open: (view: View) => void, launch: (channel: string) => void, category: (game:HelixGameItem) => void) {
   const rail = byId('rail');
   const input = byId('btp-target-input') as HTMLInputElement;
   const items = [
@@ -25,9 +104,8 @@ export function setupShell(open: (view: View) => void, launch: (channel: string)
   ] as const;
   for (const [view,label,path] of items) {
     const b = button('', () => {
-      if (view === 'collapse') document.body.classList.toggle('compact');
-      else if (view === 'search') input.focus();
-      else open(view);
+      if (view === 'search') input.focus();
+      else if (view !== 'collapse') open(view);
     });
     b.title = label;
     b.dataset.view = view;
@@ -37,6 +115,7 @@ export function setupShell(open: (view: View) => void, launch: (channel: string)
   const online = document.createElement('div');
   online.id = 'online';
   rail.append(online);
+  setupRailResize(rail,rail.querySelector<HTMLButtonElement>('[data-view="collapse"]')!);
   const filter = byId('btp-landing-input') as HTMLInputElement;
   byId('btp-landing-form').onsubmit = e => e.preventDefault();
   function filterHistory() {
@@ -78,10 +157,21 @@ export function setupShell(open: (view: View) => void, launch: (channel: string)
   results.id = 'suggestions';
   results.hidden = true;
   input.form!.append(results);
+  let controller: AbortController | undefined;
+  input.setAttribute('aria-controls',results.id);
+  input.setAttribute('aria-expanded','false');
+  input.setAttribute('role','combobox');
+  input.setAttribute('aria-autocomplete','list');
+  results.setAttribute('role','listbox');
+  let active = -1;
   let seq = 0;
   let timer = 0;
   function hide() {
     seq++;
+    controller?.abort();
+    active = -1;
+    input.setAttribute('aria-expanded','false');
+    input.removeAttribute('aria-activedescendant');
     clearTimeout(timer);
     results.hidden = true;
   }
@@ -90,9 +180,35 @@ export function setupShell(open: (view: View) => void, launch: (channel: string)
     const id = seq;
     const q = input.value.trim();
     results.replaceChildren();
-    function row(label: string, action: () => void) {
-      results.append(button(label, () => { hide(); input.blur(); action(); }));
+    function row(label: string, action: () => void, subtitle = '', url = '', live = false) {
+      const item = button('', () => { hide(); input.blur(); action(); });
+      item.id = 'suggestion-' + results.childElementCount;
+      item.setAttribute('role','option');
+      item.tabIndex = -1;
+      if (url.startsWith('https://')) {
+        const image = new Image();
+        image.src = url;
+        image.alt = '';
+        image.onerror = () => image.remove();
+        item.append(image);
+      }
+      const copy = document.createElement('span');
+      copy.textContent = label;
+      if (subtitle) {
+        const detail = document.createElement('small');
+        detail.textContent = subtitle;
+        copy.append(detail);
+      }
+      item.append(copy);
+      if (live) {
+        const badge = document.createElement('b');
+        badge.textContent = 'LIVE';
+        item.append(badge);
+      }
+      results.append(item);
       results.hidden = false;
+      input.setAttribute('aria-expanded','true');
+      return item;
     }
     if (!q) {
       byId('btp-recent-list').querySelectorAll<HTMLButtonElement>('.btp-recent-chip-main')
@@ -109,15 +225,38 @@ export function setupShell(open: (view: View) => void, launch: (channel: string)
         row('VOD · ' + (b.title || b.textContent.slice(3)), () => b.click());
     });
     if (q.length < 2) return;
+    const search = () => input.form!.requestSubmit();
+    row('Cerca “' + q + '” su Twitch',search);
     timer = window.setTimeout(async () => {
-      const data = await searchTwitch(q).catch(() => null);
+      controller = new AbortController();
+      const data = await searchTwitch(q,{signal:controller.signal}).catch(() => null);
       if (!data || id !== seq) return;
-      for (const ch of data.channels.slice(0,4))
-        row((ch.isLive ? '● LIVE   ' : '') + ch.displayName, () => launch(ch.broadcasterLogin));
+      const actions = [...results.children];
+      for (const ch of data.channels.slice(0,4)) {
+        const viewers = ch.viewerCount == null ? '' : ch.viewerCount.toLocaleString('it-IT') + ' spettatori';
+        const description = ch.isLive ? [ch.gameName,viewers].filter(Boolean).join(' · ') : 'Offline';
+        row(ch.displayName, () => launch(ch.broadcasterLogin), description,
+          ch.previewUrl || ch.thumbnailUrl, ch.isLive).classList.toggle('wide',!!ch.previewUrl);
+      }
       for (const game of data.categories.slice(0,2))
-        row('Categoria · ' + game.name, () => { input.value = game.name; input.form!.requestSubmit(); });
-    }, 280);
+        row(game.name, () => category(game), 'Categoria',game.boxArtUrl).classList.add('art');
+      if (active < 0) results.append(...actions);
+    }, 230);
   }
+  input.addEventListener('keydown', e => {
+    if (results.hidden || e.isComposing) return;
+    const options = results.querySelectorAll('button');
+    if (e.key === 'Enter' && active >= 0) {
+      e.preventDefault();
+      options[active]?.click();
+    }
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    active = e.key === 'ArrowDown' ? (active+1)%options.length : active <= 0 ? options.length-1 : active-1;
+    options.forEach((option,i) => option.setAttribute('aria-selected',String(i===active)));
+    input.setAttribute('aria-activedescendant',options[active].id);
+    options[active].scrollIntoView({block:'nearest'});
+  });
   input.addEventListener('focus', suggest);
   input.addEventListener('input', suggest);
   input.form!.addEventListener('submit', () => { hide(); input.blur(); });
@@ -165,14 +304,33 @@ export function showOnline(streams: HelixStreamItem[], launch: (s: HelixStreamIt
   }
 }
 
-export function appendMessage(msg: ChatMessage) {
+type BadgeMap = Record<string,import('../shared/types').ChatBadge>;
+
+export function appendMessage(msg: ChatMessage & {webBadgeKeys?:string[]}, catalog?: Promise<BadgeMap>) {
   const log = byId('messages');
   const follow = log.scrollHeight - log.clientHeight - log.scrollTop < 50;
   const p = document.createElement('p');
   const author = document.createElement('b');
   author.textContent = msg.author + '  ';
   author.style.color = msg.authorColor || 'var(--btp-accent)';
+  function insertBadges(badges: ChatMessage['badges']) {
+    for (const badge of badges) {
+      if (!badge?.src.startsWith('https://')) continue;
+      const image = new Image();
+      image.className = 'chat-badge';
+      image.alt = image.title = badge.alt;
+      image.src = badge.src;
+      image.onerror = () => image.remove();
+      author.before(image);
+    }
+  }
   p.append(author);
+  insertBadges(msg.badges || []);
+  if (msg.webBadgeKeys?.length && catalog) {
+    void catalog.then(map => {
+      if (p.isConnected) insertBadges(msg.webBadgeKeys!.map(key => map[key]));
+    });
+  }
   for (const f of msg.fragments) {
     if (f.type === 'text') p.append(f.text);
     else if (f.src.startsWith('https://')) {
@@ -185,4 +343,10 @@ export function appendMessage(msg: ChatMessage) {
   log.append(p);
   if (log.childElementCount > 150) log.firstElementChild!.remove();
   if (follow) log.scrollTop = log.scrollHeight;
+}
+
+export function actionIcon(el: HTMLElement, label: string, path: string) {
+  el.title = label;
+  el.setAttribute('aria-label', label);
+  el.innerHTML = '<svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + path + '"/></svg>';
 }
