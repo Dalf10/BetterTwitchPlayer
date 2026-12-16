@@ -771,10 +771,22 @@ class BetterTwitchWebApp {
         card.prepend(ambient);
       }
       const cta = document.createElement('strong');
-      cta.textContent = '▶   Guarda ora';
+      const eq = document.createElement('span');
+      eq.className = 'btp-hero-eq';
+      eq.setAttribute('aria-hidden', 'true');
+      eq.append(...[0, 1, 2].map(() => document.createElement('i')));
+      cta.append(eq, 'Guarda ora');
       card.querySelector('.btp-card-body')!.append(cta);
       area.replaceChildren(card);
       if (streams.length > 1) {
+        // Advancing on animationend keeps autoplay in sync with the bar, which CSS pauses on hover and disables for reduced motion.
+        const progress = document.createElement('div');
+        progress.className = 'btp-hero-progress';
+        progress.addEventListener('animationend', () => {
+          index = (index + 1) % streams.length;
+          draw();
+        });
+        area.append(progress);
         const controls = document.createElement('div');
         controls.className = 'slides';
         for (const delta of [-1,1]) {

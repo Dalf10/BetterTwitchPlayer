@@ -288,7 +288,9 @@ export function showOnline(streams: HelixStreamItem[], launch: (s: HelixStreamIt
     avatar.textContent = s.userName.slice(0,2).toUpperCase();
     const name = document.createElement('span');
     name.textContent = s.userName;
-    b.append(avatar,name);
+    const viewers = document.createElement('em');
+    viewers.textContent = new Intl.NumberFormat('it-IT', {notation:'compact', maximumFractionDigits:1}).format(s.viewerCount);
+    b.append(avatar,name,viewers);
     list.append(b);
     const compact = b.cloneNode(true) as HTMLButtonElement;
     compact.onclick = () => b.click();

@@ -680,3 +680,284 @@ body {
     animation: none;
   }
 }
+
+/* ==========================================================================
+   Redesign 2026-12 — motion, frameless cards, live signals.
+   Scope: web shell only. The player (src/ui) and its chat overlay keep
+   their own styles: never target .btp-player-mount descendants here.
+   ========================================================================== */
+@keyframes btp-live-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.75); }
+  70%, 100% { box-shadow: 0 0 0 6px rgba(255, 255, 255, 0); }
+}
+@keyframes btp-live-pulse-red {
+  0% { box-shadow: 0 0 0 0 rgba(255, 59, 78, 0.7); }
+  70%, 100% { box-shadow: 0 0 0 7px rgba(255, 59, 78, 0); }
+}
+@keyframes btp-rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes btp-eq {
+  0%, 100% { transform: scaleY(0.3); }
+  50% { transform: scaleY(1); }
+}
+@keyframes btp-progress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes btp-msg-in {
+  from { opacity: 0; transform: translateX(-8px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* LIVE badge with a pulsing dot */
+.btp-card-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #ff3b4e;
+  box-shadow: 0 2px 12px rgba(255, 59, 78, 0.45);
+}
+.btp-card-live-badge::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #fff;
+  animation: btp-live-pulse 1.6s infinite;
+}
+
+/* Frameless cards: the thumbnail is the card, text sits underneath */
+:is(.btp-browse-grid, #my-live, #favorites, .btp-vod-grid, .btp-dir-media-grid, #channel-profile) .btp-stream-card {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+  box-shadow: none;
+  animation: btp-rise 0.55s var(--snap) backwards;
+}
+:is(.btp-browse-grid, #my-live, #favorites, .btp-vod-grid, .btp-dir-media-grid, #channel-profile) .btp-stream-card:is(:hover, :focus-visible) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  transform: translateY(-4px);
+}
+:is(.btp-browse-grid, #my-live, #favorites, .btp-vod-grid, .btp-dir-media-grid, #channel-profile) .btp-card-thumb-wrap {
+  border: 0;
+  border-radius: var(--btp-radius-md);
+  overflow: hidden;
+  transition: box-shadow 0.25s ease;
+}
+:is(.btp-browse-grid, #my-live, #favorites, .btp-vod-grid, .btp-dir-media-grid, #channel-profile) .btp-stream-card:is(:hover, :focus-visible) .btp-card-thumb-wrap {
+  box-shadow: 0 0 0 2px var(--btp-accent), 0 18px 40px var(--btp-accent-soft);
+}
+:is(.btp-browse-grid, #my-live, #favorites, .btp-vod-grid, .btp-dir-media-grid, #channel-profile) .btp-card-thumb {
+  transition: transform 0.5s var(--snap);
+}
+:is(.btp-browse-grid, #my-live, #favorites, .btp-vod-grid, .btp-dir-media-grid, #channel-profile) .btp-stream-card:hover .btp-card-thumb {
+  transform: scale(1.04);
+}
+:is(.btp-browse-grid, #my-live, #favorites, .btp-vod-grid, .btp-dir-media-grid, #channel-profile) .btp-card-body {
+  padding: 11px 2px 0;
+}
+
+/* Staggered entrance for grid items */
+:is(.btp-browse-grid, .btp-dir-games-grid, .btp-vod-grid, .btp-dir-media-grid) > :nth-child(2) { animation-delay: 0.04s; }
+:is(.btp-browse-grid, .btp-dir-games-grid, .btp-vod-grid, .btp-dir-media-grid) > :nth-child(3) { animation-delay: 0.08s; }
+:is(.btp-browse-grid, .btp-dir-games-grid, .btp-vod-grid, .btp-dir-media-grid) > :nth-child(4) { animation-delay: 0.12s; }
+:is(.btp-browse-grid, .btp-dir-games-grid, .btp-vod-grid, .btp-dir-media-grid) > :nth-child(5) { animation-delay: 0.16s; }
+:is(.btp-browse-grid, .btp-dir-games-grid, .btp-vod-grid, .btp-dir-media-grid) > :nth-child(6) { animation-delay: 0.2s; }
+:is(.btp-browse-grid, .btp-dir-games-grid, .btp-vod-grid, .btp-dir-media-grid) > :nth-child(n+7) { animation-delay: 0.24s; }
+
+/* Category cards: box art is the card, slight tilt on hover */
+.btp-category-card {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  animation: btp-rise 0.55s var(--snap) backwards;
+}
+.btp-category-card:is(:hover, :focus-visible) {
+  background: transparent;
+  box-shadow: none;
+  transform: translateY(-6px) rotate(-0.6deg);
+}
+.btp-category-art-wrap {
+  border-radius: var(--btp-radius-md);
+  transition: box-shadow 0.25s ease;
+}
+.btp-category-card:is(:hover, :focus-visible) .btp-category-art-wrap {
+  box-shadow: 0 0 0 2px var(--btp-accent), 0 20px 44px var(--btp-accent-soft);
+}
+.btp-category-viewers::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #ff3b4e;
+  vertical-align: 1px;
+  animation: btp-live-pulse-red 1.6s infinite;
+}
+
+/* Featured hero: glowing frame, audio meter, autoplay progress */
+#featured {
+  box-shadow: 0 0 0 1px var(--btp-accent-soft), 0 0 40px var(--btp-accent-soft);
+  animation: btp-rise 0.7s var(--snap) backwards;
+}
+#featured .btp-card-thumb {
+  transition: transform 6s linear;
+}
+#featured:hover .btp-card-thumb {
+  transform: scale(1.05);
+}
+.btp-hero-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 14px;
+  margin-right: 10px;
+  vertical-align: -1px;
+}
+.btp-hero-eq i {
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: currentColor;
+  transform-origin: bottom;
+  animation: btp-eq 0.9s ease-in-out infinite;
+}
+.btp-hero-eq i:nth-child(2) { animation-delay: 0.2s; }
+.btp-hero-eq i:nth-child(3) { animation-delay: 0.4s; }
+.btp-hero-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.btp-hero-progress::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--btp-accent);
+  transform-origin: left;
+  animation: btp-progress var(--btp-hero-ms, 9000ms) linear forwards;
+}
+#featured:is(:hover, :focus-within) .btp-hero-progress::after {
+  animation-play-state: paused;
+}
+
+/* Sidebar: live dot on followed avatars, viewer counts */
+#online button strong {
+  position: relative;
+  overflow: visible;
+}
+#online button strong::after {
+  content: '';
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ff3b4e;
+  border: 2px solid var(--surface-deep);
+  animation: btp-live-pulse-red 1.6s infinite;
+}
+#online button span {
+  flex: 1;
+  min-width: 0;
+}
+#online button em {
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--btp-text-muted);
+}
+#following-strip em,
+body.compact #rail em {
+  display: none;
+}
+
+/* Section titles get breathing room */
+#view-title,
+#favorites h2,
+#my-live h2,
+#resume h2 {
+  font-size: clamp(20px, 1.6vw, 24px);
+}
+
+/* Web chat panel (not the player's overlay): message entrance and composer glow */
+#messages p {
+  animation: btp-msg-in 0.35s var(--snap) backwards;
+  border-radius: 8px;
+}
+#messages p:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+#conversation header span::before {
+  animation: btp-live-pulse-red 1.6s infinite;
+  background: #ff3b4e;
+}
+#chat-form:focus-within {
+  border-color: var(--btp-accent);
+  box-shadow: 0 0 0 4px var(--btp-accent-soft);
+}
+
+/* Settings drawer: accordions as tactile cards */
+.btp-drawer-body > details {
+  border-radius: var(--btp-radius-md);
+  background: var(--btp-surface);
+  border: 1px solid var(--btp-border);
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+.btp-drawer-body > details:hover {
+  border-color: var(--btp-border-strong);
+}
+.btp-drawer-body > details[open] {
+  border-color: color-mix(in srgb, var(--btp-accent) 55%, transparent);
+  background: var(--btp-elevated);
+}
+.btp-drawer-body > details[open] > .card {
+  animation: btp-rise 0.35s var(--snap) backwards;
+}
+.btp-drawer {
+  animation: btp-rise 0.4s var(--snap) backwards;
+}
+
+/* Bottom navigation: the desktop side marker looks broken on a horizontal bar */
+@media (max-width: 900px) {
+  #rail button.selected {
+    box-shadow: none;
+  }
+}
+
+/* History view hides the browse hub, which also hid its empty state */
+#browse[data-view="history"] .btp-browse-hub > #btp-browse-grid:has(> .btp-empty-panel) {
+  display: grid;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btp-card-live-badge::before,
+  .btp-category-viewers::before,
+  #online button strong::after,
+  #conversation header span::before,
+  .btp-hero-eq i,
+  .btp-hero-progress::after,
+  #messages p,
+  .btp-stream-card,
+  .btp-category-card,
+  #featured,
+  .btp-drawer,
+  .btp-drawer-body > details[open] > .card {
+    animation: none;
+  }
+  .btp-card-thumb,
+  #featured .btp-card-thumb {
+    transition: none;
+  }
+}
