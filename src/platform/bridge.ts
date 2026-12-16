@@ -10,9 +10,14 @@ interface BridgeStorageEventDetail {
 }
 
 /**
- * Rewrites Twitch / CloudFront HLS URLs lacking CORS headers through `/api/hls-proxy`
+ * Rewrites Twitch / CloudFront HLS URLs lacking CORS headers through the HLS proxy
+ * (Cloudflare Worker set by HLS_PROXY_URL at build time, Vercel `/api/hls-proxy` as fallback)
  * when running in the standalone Web App, while leaving Chrome extension requests untouched.
  */
+declare const __HLS_PROXY_URL__: string | undefined;
+const HLS_PROXY_URL =
+  typeof __HLS_PROXY_URL__ === 'string' && __HLS_PROXY_URL__ ? __HLS_PROXY_URL__ : '/api/hls-proxy';
+
 export function toProxiedMediaUrl(url: string): string {
   if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
     return url;
@@ -33,14 +38,16 @@ export function toProxiedMediaUrl(url: string): string {
   const isBlockedOrigin =
     host === 'usher.ttvnw.net' ||
     host.endsWith('.playlist.ttvnw.net') ||
-    (host.endsWith('.hls.ttvnw.net') && host.length > '.hls.ttvnw.net'.length) ||
+    // Live segments on *.hls.ttvnw.net already send ACAO:*; only their playlists need the proxy.
+    (host.endsWith('.hls.ttvnw.net') && host.length > '.hls.ttvnw.net'.length &&
+      parsed.pathname.includes('/playlist/')) ||
     (host.endsWith('.cloudfront.net') && host.length > '.cloudfront.net'.length);
 
   if (!isBlockedOrigin) {
     return url;
   }
 
-  return `/api/hls-proxy?url=${encodeURIComponent(url)}`;
+  return `${HLS_PROXY_URL}?url=${encodeURIComponent(url)}`;
 }
 
 function getChromeStorageArea(

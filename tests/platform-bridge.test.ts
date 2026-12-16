@@ -278,6 +278,11 @@ describe('platform bridge', () => {
         runtime: { id: 'abcdefghijklmnop' },
       });
 
+      const liveSegment = 'https://9c6ee9e29d42.j.cloudfront.hls.ttvnw.net/v1/segment/abc.ts';
+      vi.unstubAllGlobals();
+      expect(toProxiedMediaUrl(liveSegment)).toBe(liveSegment);
+      vi.stubGlobal('chrome', { runtime: { id: 'abcdefghijklmnop' } });
+
       const urls = [
         'https://usher.ttvnw.net/api/channel/hls/streamer.m3u8?sig=abc',
         'https://use11.playlist.ttvnw.net/v1/playlist/abc',
