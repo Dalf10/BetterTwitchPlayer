@@ -178,7 +178,7 @@ function createChannelAvatar(name: string, imageUrl?: string): HTMLElement {
   if (imageUrl?.startsWith('https://')) {
     const img = new Image();
     img.alt = '';
-    img.loading = 'lazy';
+    // Not lazy: the image is detached until onload, and mobile Chrome never loads detached lazy images.
     img.onload = () => el.replaceChildren(img);
     img.src = imageUrl;
   }

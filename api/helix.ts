@@ -183,6 +183,16 @@ async function resolveBestToken(
   return getAppAccessToken();
 }
 
+// /users accepts at most 100 ids per call; stream lists here are capped at 50.
+async function withAvatars<T extends { userId: string }>(streams: T[], token: string) {
+  const ids = streams.map(s => s.userId).filter(Boolean);
+  const profiles = ids.length ? await helixGet<HelixListResponse<{id:string; profile_image_url:string}>>(
+    '/users', { id: ids }, token
+  ).catch(() => null) : null;
+  const avatars = new Map(profiles?.data?.map(u => [u.id, u.profile_image_url]));
+  return streams.map(s => ({ ...s, profileImageUrl: avatars.get(s.userId) || '' }));
+}
+
 export default async function handler(
   req: ApiHttpRequest,
   res: ApiHttpResponse
@@ -272,14 +282,8 @@ export default async function handler(
           { user_id: session.user.id, first: '50' },
           session.accessToken
         );
-        const streams = (result.data ?? []).map(normalizeStream);
-        const ids = streams.map(s => s.userId).filter(Boolean);
-        const profiles = ids.length ? await helixGet<HelixListResponse<{id:string; profile_image_url:string}>>(
-          '/users', { id: ids }, session.accessToken
-        ).catch(() => null) : null;
-        const avatars = new Map(profiles?.data?.map(u => [u.id, u.profile_image_url]));
         res.status(200).json({
-          streams: streams.map(s => ({ ...s, profileImageUrl: avatars.get(s.userId) || '' })),
+          streams: await withAvatars((result.data ?? []).map(normalizeStream), session.accessToken),
         });
         return;
       }
@@ -300,7 +304,7 @@ export default async function handler(
           token
         );
         res.status(200).json({
-          streams: (result.data ?? []).map(normalizeStream),
+          streams: await withAvatars((result.data ?? []).map(normalizeStream), token),
           cursor:result.pagination?.cursor,
         });
         return;
