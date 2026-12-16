@@ -39,10 +39,12 @@ export const BUFFER_PROFILES: Record<BufferProfile, BufferProfileHlsConfig> = {
     description: 'Latenza minima (~2.5-3s), fluida e reattiva per la chat',
     lowLatencyMode: true,
     liveSyncDuration: 2.5,
-    liveMaxLatencyDuration: 5.5,
+    // Let the player's buffered safety snap handle drift, not playlist edge estimates.
+    liveMaxLatencyDuration: Infinity,
     liveSyncDurationCount: 1,
     liveMaxLatencyDurationCount: 3,
-    maxLiveSyncPlaybackRate: 1.03,
+    // Disable hls.js rate catch-up. The engine still snaps on sustained excess buffer.
+    maxLiveSyncPlaybackRate: 1,
     maxBufferLength: 8,
     maxMaxBufferLength: 16,
     backBufferLength: 15,

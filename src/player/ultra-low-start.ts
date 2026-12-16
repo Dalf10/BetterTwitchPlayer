@@ -2,10 +2,9 @@ import type Hls from 'hls.js';
 
 // Ignore small timing differences and keep some playable media after the seek.
 const MIN_ADVANCE_SECONDS = 0.35;
-const BUFFER_RESERVE_SECONDS = 0.5;
-// Distance from the buffered edge at start, matching Twitch's own player.
-const EDGE_GAP_SECONDS = 1;
-const MAX_WAIT_MS = 500;
+const BUFFER_RESERVE_SECONDS = 1.25;
+const EDGE_GAP_SECONDS = 1.5;
+const MAX_WAIT_MS = 2500;
 
 /**
  * hls.js selects its start position before fetching the first fragments.
@@ -15,7 +14,9 @@ export function prepareUltraLowStart(
   video: HTMLVideoElement,
   hls: Pick<Hls, 'hasEnoughToStart' | 'liveSyncPosition'>,
   canAlign: () => boolean,
-  onPlayBlocked: () => void
+  onPlayBlocked: () => void,
+  onAligned?: (from: number, to: number) => void,
+  onRelease?: (event: string) => void
 ) {
   const autoplay = video.autoplay;
   const opacity = video.style.opacity;
@@ -32,6 +33,7 @@ export function prepareUltraLowStart(
     clearTimeout(timer);
     video.removeEventListener('canplay', check);
     video.removeEventListener('progress', check);
+    video.removeEventListener('seeked', check);
     video.removeEventListener('play', cancel);
     video.removeEventListener('error', cancel);
     video.style.opacity = opacity;
@@ -49,29 +51,30 @@ export function prepareUltraLowStart(
     // Never compete with that seek or wait indefinitely for another append.
     const align = canAlign();
     const ready = hls.hasEnoughToStart && !video.seeking && video.readyState >= 3;
-    if (align && !ready && !expired) return;
     const current = video.currentTime;
+    // Apply the same gate to backup playlists and sessions without a sync target.
+    const ranges = video.buffered;
+    let end = current;
+    for (let i = 0; i < ranges.length; i++) {
+      if (ranges.start(i) <= current && current < ranges.end(i)) {
+        end = ranges.end(i);
+        break;
+      }
+    }
+    if (!expired && (!ready || end - current < EDGE_GAP_SECONDS)) return;
     const target = hls.liveSyncPosition;
     if (align && ready && target !== null && Number.isFinite(target)) {
-      const ranges = video.buffered;
-      for (let i = 0; i < ranges.length; i++) {
-        if (ranges.start(i) > current || current >= ranges.end(i)) continue;
-        // The promoted prefetch chunks stream in as Twitch writes them, so the
-        // buffered end is the real live edge; liveSyncPosition sits ~2.5s behind it.
-        const edgeStart = ranges.end(i) - EDGE_GAP_SECONDS;
-        const safeEnd = ranges.end(i) - BUFFER_RESERVE_SECONDS;
-        if (edgeStart < target && !expired) return;
-        const position = edgeStart >= target ? edgeStart : Math.min(target, safeEnd);
-        if (position - current >= MIN_ADVANCE_SECONDS) {
-          video.currentTime = position;
-        }
-        break;
+      const position = Math.min(end - BUFFER_RESERVE_SECONDS, Math.max(target, end - EDGE_GAP_SECONDS));
+      if (position - current >= MIN_ADVANCE_SECONDS) {
+        video.currentTime = position;
+        onAligned?.(current, position);
       }
     }
 
     pending = false;
     clearTimeout(timer);
     video.removeEventListener('play', cancel);
+    onRelease?.(expired ? 'startup-timeout' : 'startup-ready');
     video.play().then(cancel, () => {
       if (finished) return;
       cancel();
@@ -89,5 +92,6 @@ export function prepareUltraLowStart(
   video.addEventListener('error', cancel);
   video.addEventListener('canplay', check);
   video.addEventListener('progress', check);
+  video.addEventListener('seeked', check);
   return { check, cancel, get pending() { return pending; } };
 }

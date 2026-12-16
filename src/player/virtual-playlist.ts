@@ -205,7 +205,7 @@ export function parseMediaPlaylistSegments(
  * entry, so stock `hls.js` already has the next in-progress chunk queued, as
  * Twitch's own player does: the CDN holds each request until data exists.
  */
-export function promoteTwitchPrefetch(m3u8Text: string): string {
+export function promoteTwitchPrefetch(m3u8Text: string, promoted?: string[]): string {
   if (
     !m3u8Text.includes('#EXT-X-TWITCH-PREFETCH:') ||
     m3u8Text.includes('#EXT-X-PART:') ||
@@ -232,6 +232,7 @@ export function promoteTwitchPrefetch(m3u8Text: string): string {
     if (line.startsWith('#EXT-X-TWITCH-PREFETCH:')) {
       const uri = line.slice('#EXT-X-TWITCH-PREFETCH:'.length).trim();
       if (uri && !output.includes(uri)) {
+        promoted?.push(uri);
         output.push(`#EXTINF:${lastDuration},`);
         output.push(uri);
       }

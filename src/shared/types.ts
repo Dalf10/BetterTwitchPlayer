@@ -161,8 +161,13 @@ export interface QualityLevel {
 export interface PlayerStats {
   mode: PlaybackMode;
   bufferProfile: BufferProfile;
-  bufferLengthSeconds: number;
-  latencySeconds: number;
+  videoBuffer: number;
+  hlsBuffer: number | null;
+  pdtLatency: number | null;
+  hlsLatency: number | null;
+  syncDelta: number | null;
+  rate: number;
+  startup: { waiting: number; stalled: number; seek: number | null } | null;
   dvrSegmentsCount: number;
   dvrDurationSeconds: number;
   dvrMemoryBytes: number;

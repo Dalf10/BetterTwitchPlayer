@@ -190,6 +190,9 @@ export class PlayerUI {
     mode: HTMLSpanElement;
     buffer: HTMLSpanElement;
     latency: HTMLSpanElement;
+    sync: HTMLSpanElement;
+    seek: HTMLSpanElement;
+    stalls: HTMLSpanElement;
     dvrMemory: HTMLSpanElement;
     droppedFrames: HTMLSpanElement;
     bandwidth: HTMLSpanElement;
@@ -356,8 +359,11 @@ export class PlayerUI {
 
     this.statsValueEls = {
       mode: createStatRow('Modalità'),
-      buffer: createStatRow('Buffer'),
-      latency: createStatRow('Latenza'),
+      buffer: createStatRow('Buffer video / HLS'),
+      latency: createStatRow('Latenza PDT / HLS'),
+      sync: createStatRow('Δ sync / velocità'),
+      seek: createStatRow('Seek iniziale'),
+      stalls: createStatRow('Waiting / stalled (30s)'),
       dvrMemory: createStatRow('Memoria DVR'),
       droppedFrames: createStatRow('Frame persi'),
       bandwidth: createStatRow('Banda'),
@@ -1899,8 +1905,13 @@ export class PlayerUI {
     this.statsValueEls.mode.textContent = stats.adSwapActive
       ? 'LIVE (Backup Ad)'
       : formatModeLabel(stats.mode);
-    this.statsValueEls.buffer.textContent = `${stats.bufferLengthSeconds.toFixed(1)}s`;
-    this.statsValueEls.latency.textContent = `${stats.latencySeconds.toFixed(1)}s`;
+    const seconds = (value: number | null) => value == null ? '—' : value.toFixed(3) + 's';
+    this.statsValueEls.buffer.textContent = seconds(stats.videoBuffer) + ' / ' + seconds(stats.hlsBuffer);
+    this.statsValueEls.latency.textContent = seconds(stats.pdtLatency) + ' / ' + seconds(stats.hlsLatency);
+    this.statsValueEls.sync.textContent = seconds(stats.syncDelta) + ' / ' + stats.rate.toFixed(2) + '×';
+    this.statsValueEls.seek.textContent = seconds(stats.startup?.seek ?? null);
+    this.statsValueEls.stalls.textContent = stats.startup
+      ? stats.startup.waiting + ' / ' + stats.startup.stalled : '—';
 
     const dvrMb = stats.dvrMemoryBytes / (1024 * 1024);
     this.statsValueEls.dvrMemory.textContent = `${dvrMb.toFixed(1)} MB (${Math.round(stats.dvrDurationSeconds)}s)`;

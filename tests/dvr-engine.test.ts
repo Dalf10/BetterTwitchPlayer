@@ -15,6 +15,7 @@ import {
   canStreamProgressively,
   computeUltraLowSnapTarget,
   getCodecFamily,
+  guardEmptyLiveSync,
   HlsDvrEngine,
   pickFallbackQualityLevel,
   resolvePausedLiveResume,
@@ -583,14 +584,14 @@ describe('resolveSeekTarget', () => {
     expect(pickFallbackQualityLevel(levels, new Set([0, 1, 2, 3]))).toBe(-1);
   });
 
-  it('keeps ultra-low latency active with locked 1.0x cadence on fMP4 / 2K HEVC-AV1 streams', () => {
+  it('disables automatic rate catch-up for all ultra-low streams', () => {
     const ultraLow = BUFFER_PROFILES['ultra-low'];
 
     expect(resolveUltraLowLiveParams(ultraLow, false, false)).toEqual({
       lowLatencyMode: true,
       liveSyncDuration: 2.5,
-      liveMaxLatencyDuration: 5.5,
-      maxLiveSyncPlaybackRate: 1.03,
+      liveMaxLatencyDuration: Infinity,
+      maxLiveSyncPlaybackRate: 1,
       maxBufferLength: 8,
       maxMaxBufferLength: 16,
       highBufferWatchdogPeriod: 2,
@@ -599,7 +600,7 @@ describe('resolveSeekTarget', () => {
     expect(resolveUltraLowLiveParams(ultraLow, true, false)).toEqual({
       lowLatencyMode: true,
       liveSyncDuration: 2.8,
-      liveMaxLatencyDuration: 6.0,
+      liveMaxLatencyDuration: Infinity,
       maxLiveSyncPlaybackRate: 1,
       maxBufferLength: 10,
       maxMaxBufferLength: 20,
@@ -620,6 +621,34 @@ describe('resolveSeekTarget', () => {
     });
   });
 
+  it('keeps the playhead buffered on a playlist jump and waits for data outside the window', () => {
+    const hls = new Hls(buildHlsSessionConfig('live', { ...DEFAULT_SETTINGS, bufferProfile: 'ultra-low' }, -1));
+    const controller = (hls as any).streamController;
+    const media = { currentTime: 37.36, duration: 60, readyState: 4, buffered: {
+      length: 1, start: () => 30, end: () => 38.97,
+    } };
+    Object.defineProperty(hls, 'liveSyncPosition', { value: 41.12 });
+    Object.defineProperty(hls, 'hasEnoughToStart', { value: true });
+    controller.media = media;
+    try {
+      guardEmptyLiveSync(hls);
+      expect(hls.config.liveMaxLatencyDuration).toBe(Infinity);
+      expect(hls.config.liveSyncMode).toBe('buffered');
+      controller.synchronizeToLiveEdge({ fragmentStart: 10, edge: 44.12 });
+      expect(media.currentTime).toBe(37.36);
+      media.readyState = 2;
+      media.buffered.length = 0;
+      controller.synchronizeToLiveEdge({ fragmentStart: 40, edge: 44.12 });
+      expect(media.currentTime).toBe(37.36);
+      media.buffered = { length: 1, start: () => 40, end: () => 43 };
+      controller.synchronizeToLiveEdge({ fragmentStart: 40, edge: 44.12 });
+      expect(media.currentTime).toBe(40);
+    } finally {
+      controller.media = null;
+      hls.destroy();
+    }
+  });
+
   it('enables progressive FetchLoader streaming with autoStartLoad disabled in ultra-low live mode and computes non-oscillating live-edge snaps', () => {
     const cfg = buildHlsSessionConfig(
       'live',
@@ -627,6 +656,7 @@ describe('resolveSeekTarget', () => {
       -1
     );
     const hls = new Hls(cfg);
+    expect(hls.config.maxLiveSyncPlaybackRate).toBe(1);
     expect(hls.config.progressive).toBe(canStreamProgressively());
     expect(hls.config.autoStartLoad).toBe(false);
     expect(canStreamProgressively()).toBe(typeof fetch === 'function');

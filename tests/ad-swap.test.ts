@@ -904,7 +904,8 @@ describe('HlsDvrEngine standalone VOD & adSwap stats', () => {
         await Promise.resolve();
         hls.emitEvent('hlsFragBuffered', {});
         expect(video.play).toHaveBeenCalledTimes(1);
-        expect(video.currentTime).toBe(ultra ? 21.5 : 19.5);
+        expect(video.currentTime).toBe(ultra ? 21.25 : 19.5);
+        expect(engine.getStats().startup?.seek).toBe(ultra ? 1.75 : null);
         expect(video.style.opacity).toBe('');
       } finally {
         engine.destroy();
@@ -994,6 +995,20 @@ describe('HlsDvrEngine standalone VOD & adSwap stats', () => {
       );
     });
     expect(res2.data).toBe(prefetchPlaylist);
+
+    const advance = (endSN: number) => mockHlsInstances[1].emitEvent('hlsLevelLoaded', {
+      details: { endSN, fragments: [{ endProgramDateTime: Date.now() }] },
+    });
+    const reload = () => new Promise<unknown>(resolve => {
+      loader2.load({ type: 'level', url: 'https://primary.example.com/1080p.m3u8' },
+        {}, { onSuccess: res => resolve(res.data) });
+    });
+    advance(100);
+    advance(100);
+    advance(101);
+    expect(await reload()).toBe(prefetchPlaylist);
+    advance(102);
+    expect(await reload()).toBe(res1.data);
 
     mockBaseLoadImpl = null;
     engine.destroy();

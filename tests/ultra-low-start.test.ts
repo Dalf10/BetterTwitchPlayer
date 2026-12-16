@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { prepareUltraLowStart } from '../src/player/ultra-low-start';
 
-function setup(ranges = [[18, 22.5]]) {
+function setup(ranges = [[18, 22.5]], align = true) {
   vi.useFakeTimers();
   const video = document.createElement('video');
   video.autoplay = true;
@@ -18,7 +18,7 @@ function setup(ranges = [[18, 22.5]]) {
   const play = vi.spyOn(video, 'play').mockResolvedValue(undefined);
   const hls = { hasEnoughToStart: true, liveSyncPosition: 19.5 as number | null };
   const blocked = vi.fn();
-  const start = prepareUltraLowStart(video, hls, () => true, blocked);
+  const start = prepareUltraLowStart(video, hls, () => align, blocked);
   const ready = () => video.dispatchEvent(new Event('canplay'));
   return { video, play, hls, start, ready, blocked };
 }
@@ -26,12 +26,25 @@ function setup(ranges = [[18, 22.5]]) {
 afterEach(() => vi.useRealTimers());
 
 describe('initial ultra-low live playback', () => {
+  it.each([true, false])('waits for contiguous buffer without a target (alignment %s)', align => {
+    const ranges = [[18, 20.03], [22, 30]];
+    const { video, play, hls, ready } = setup(ranges, align);
+    if (align) hls.liveSyncPosition = null;
+    ready();
+    vi.advanceTimersByTime(600);
+    expect(play).not.toHaveBeenCalled();
+    ranges[0][1] = 21;
+    video.dispatchEvent(new Event('progress'));
+    expect(play).toHaveBeenCalledOnce();
+    expect(video.currentTime).toBe(19.5);
+  });
+
   it('uses the updated position before play and ignores subsequent appends', async () => {
     const { video, play, hls, start, ready } = setup();
     expect(video.autoplay).toBe(false);
     hls.liveSyncPosition = 21.5;
     play.mockImplementationOnce(async () => {
-      expect(video.currentTime).toBe(21.5);
+      expect(video.currentTime).toBe(21.25);
       expect(video.style.opacity).toBe('0');
     });
     ready();
@@ -42,7 +55,7 @@ describe('initial ultra-low live playback', () => {
     start.check();
     ready();
     expect(play).toHaveBeenCalledTimes(1);
-    expect(video.currentTime).toBe(21.5);
+    expect(video.currentTime).toBe(21.25);
     expect(video.playbackRate).toBe(1);
   });
 
@@ -55,7 +68,7 @@ describe('initial ultra-low live playback', () => {
     hls.liveSyncPosition = 20;
     start.check();
     expect(play).not.toHaveBeenCalled();
-    ranges[0][1] = 21;
+    ranges[0][1] = 21.5;
     video.dispatchEvent(new Event('progress'));
     expect(video.currentTime).toBe(20);
     expect(play).toHaveBeenCalledTimes(1);
@@ -65,8 +78,10 @@ describe('initial ultra-low live playback', () => {
     const { video, play, hls, ready } = setup([[18, 20.7], [21, 24]]);
     hls.liveSyncPosition = 21.5;
     ready();
-    vi.advanceTimersByTime(500);
-    expect(video.currentTime).toBeCloseTo(20.2);
+    vi.advanceTimersByTime(2499);
+    expect(play).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(video.currentTime).toBe(19.5);
     expect(play).toHaveBeenCalledTimes(1);
   });
 
@@ -84,7 +99,7 @@ describe('initial ultra-low live playback', () => {
     ready();
     start.cancel();
     ready();
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(3000);
     expect(play).not.toHaveBeenCalled();
     expect(video.autoplay).toBe(true);
     expect(video.style.opacity).toBe('');
@@ -111,11 +126,11 @@ describe('initial ultra-low live playback', () => {
 });
 
 describe('initial ultra-low live edge', () => {
-  it.each([18, 19.7])('starts one second behind the buffered edge for target %s', target => {
+  it.each([18, 19.7])('starts 1.5 seconds behind the buffered edge for target %s', target => {
     const { video, play, hls, ready } = setup();
     hls.liveSyncPosition = target;
     ready();
-    expect(video.currentTime).toBe(21.5);
+    expect(video.currentTime).toBe(21);
     expect(play).toHaveBeenCalledTimes(1);
   });
 });
