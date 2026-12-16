@@ -120,6 +120,7 @@ interface VodCommentsQueryData {
           } | null;
           message: {
             userColor: string | null;
+            userBadges?: Array<{ setID: string | null; version: string | null } | null> | null;
             fragments: Array<{
               text: string | null;
               emote: {
@@ -220,6 +221,7 @@ const VOD_COMMENTS_QUERY = `
             commenter { displayName login }
             message {
               userColor
+              userBadges { setID version }
               fragments {
                 text
                 emote { emoteID }
@@ -726,6 +728,9 @@ export async function fetchVodCommentsAtOffset(
 
     const author =
       node.commenter?.displayName || node.commenter?.login || 'Viewer';
+    const badgeKeys = (node.message?.userBadges ?? [])
+      .filter((b) => b?.setID && b.version)
+      .map((b) => b!.setID + '/' + b!.version);
     comments.push({
       id: node.id,
       contentOffsetSeconds:
@@ -736,6 +741,7 @@ export async function fetchVodCommentsAtOffset(
       author,
       authorColor: resolveTwitchUsernameColor(author, node.message?.userColor),
       fragments,
+      ...(badgeKeys.length ? { badgeKeys } : {}),
     });
   }
 

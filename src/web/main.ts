@@ -584,7 +584,6 @@ class BetterTwitchWebApp {
   }
 
   private readonly composer = new ChatComposer();
-  private selectWatchPanel!: (name: string) => void;
   private minimized = false;
   private activeProfileChannel: string | null = null;
   private activePlayerChannel = '';
@@ -614,21 +613,8 @@ class BetterTwitchWebApp {
     tools.id = 'mini-tools';
     tools.append(restore,button('Ⅱ / ▶', () => this.engine?.togglePlay()),close);
     this.stageEl.append(tools);
-    const tabs = document.createElement('div');
-    tabs.id = 'watch-tabs';
-    this.selectWatchPanel = (name: string) => {
-      document.querySelector<HTMLElement>('.btp-main')!.dataset.panel = name;
-      for (const child of tabs.children)
-        child.setAttribute('aria-pressed',String(child.textContent === name));
-      if (name === 'Chat') {
-        byId('conversation').hidden = false;
-        byId('messages').scrollTop = byId('messages').scrollHeight;
-      }
-    };
-    for (const name of ['Chat','Info','Video']) tabs.append(button(name, () => this.selectWatchPanel(name)));
-    this.streamInfoEl.after(tabs);
     window.matchMedia('(max-width:900px)').addEventListener('change', event => {
-      if (event.matches && !this.playerMountEl.hidden) this.selectWatchPanel('Chat');
+      if (event.matches && !this.playerMountEl.hidden) this.showChat();
     });
     const chat = byId('conversation');
     const toggle = button('Chat', () => {
@@ -2570,7 +2556,7 @@ class BetterTwitchWebApp {
     this.emptyStateEl.hidden = true;
     this.offlineStateEl.hidden = true;
     this.playerMountEl.hidden = false;
-    this.selectWatchPanel('Chat');
+    this.showChat();
     this.streamInfoEl.hidden = false;
 
     this.infoBadgeEl.className = 'btp-status-badge';
@@ -2614,6 +2600,11 @@ class BetterTwitchWebApp {
     };
   }
 
+  private showChat(): void {
+    byId('conversation').hidden = false;
+    byId('messages').scrollTop = byId('messages').scrollHeight;
+  }
+
   private attachChannel(channel: string) {
     this.activePlayerChannel = channel.trim().toLowerCase();
     void loadChannelAvatar(channel, this.online);
@@ -2623,6 +2614,7 @@ class BetterTwitchWebApp {
 
   private updateStreamInfoVod(info: VodStreamInfo): void {
     this.attachChannel(info.channel || '');
+    if (info.channelUserId) this.badges = fetchBadges(info.channelUserId).catch(() => ({}));
     this.streamInfoEl.hidden = false;
     this.infoBadgeEl.className = 'btp-status-badge is-vod';
     this.infoBadgeTextEl.textContent = 'VOD';
@@ -2979,7 +2971,7 @@ class BetterTwitchWebApp {
             this.ui?.setCssFullscreen(false);
           }
           const theater = document.body.classList.toggle('btp-web-theater');
-          if (theater && matchMedia('(max-width:900px)').matches) this.selectWatchPanel('Chat');
+          if (theater && matchMedia('(max-width:900px)').matches) this.showChat();
           this.playerMountEl.shadowRoot?.querySelector('[aria-label="Modalità Teatro"]')
             ?.setAttribute('aria-pressed',String(theater));
           window.scrollTo(0,0);
@@ -3067,6 +3059,7 @@ class BetterTwitchWebApp {
               author: c.author,
               authorColor: c.authorColor,
               badges: [],
+              webBadgeKeys: c.badgeKeys,
               fragments: applyThirdPartyEmotes(c.fragments, this.emoteMap),
             }));
             this.chatHistory.mergeHistoricalMessages(converted);

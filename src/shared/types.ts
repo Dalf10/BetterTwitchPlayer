@@ -59,6 +59,8 @@ export interface VodChatComment {
   author: string;
   authorColor: string;
   fragments: ChatFragment[];
+  /** "setID/version" keys, resolved against the channel badge catalog by the web app. */
+  badgeKeys?: string[];
 }
 
 export type TimelinePreviewFrame =

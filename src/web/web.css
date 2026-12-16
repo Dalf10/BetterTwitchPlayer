@@ -2477,7 +2477,7 @@ body.mini #mini-tools {position:absolute;z-index:30;display:flex;right:6px;botto
 
 
 /* Navigation and watch views */
-#btp-browse-tabs,#following-strip,#watch-tabs {display:none}
+#btp-browse-tabs,#following-strip {display:none}
 #view-title {font-size:clamp(20px,2vw,26px);letter-spacing:-.7px;overflow-wrap:anywhere}
 .btp-browse-controls {max-width:65%;min-width:0;padding:0}
 .btp-category-filter {min-width:0}
@@ -2512,18 +2512,12 @@ body.mini #mini-tools {position:absolute;z-index:30;display:flex;right:6px;botto
   #following-strip span {width:60px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #following-strip strong {display:grid;place-items:center;width:44px;height:44px;border-radius:50%;
     background:var(--tint);outline:2px solid #ff405c;outline-offset:2px}
-  body:not(.mini,.btp-web-fullscreen,.btp-web-theater) .btp-main:has(#btp-player-mount:not([hidden])) #watch-tabs {
-    display:flex;justify-content:center;gap:10px;order:1}
-  #watch-tabs button {min-width:80px;height:44px;background:transparent;color:var(--quiet);border:0;border-radius:14px}
-  #watch-tabs button[aria-pressed=true] {background:var(--tint);color:white}
-  #hide-chat,#toggle-chat,.btp-main:not([data-panel=Chat]) #conversation,
-  .btp-main:has(#btp-player-mount:not([hidden])):not([data-panel=Video]) .btp-channel-vods,
-  .btp-main:not([data-panel=Info]) .btp-stream-info:has(.is-live) .btp-info-title {display:none}
-  .btp-main[data-panel=Video]:has(#btp-channel-vods[hidden]) #watch-tabs::after {content:'Nessun video disponibile';position:absolute;margin-top:64px;color:var(--quiet)}
-  .btp-main[data-panel=Video]:has(#btp-channel-vods[hidden]) #watch-tabs {margin-bottom:70px}
+  #hide-chat,#toggle-chat,
+  .btp-main:has(#btp-player-mount:not([hidden])) .btp-channel-vods,
+  .btp-stream-info:has(.is-live) .btp-info-title {display:none}
   .btp-stream-info {padding:8px 12px;gap:6px}
   .btp-stream-info-left {flex:auto}
-  .btp-main:not([data-panel=Info]):has(#btp-player-mount:not([hidden])) .btp-stream-info-actions > :not(:first-child) {display:none}
+  .btp-main:has(#btp-player-mount:not([hidden])) .btp-stream-info-actions > :not(:first-child) {display:none}
   .btp-info-btn {min-height:44px}
   .btp-main:has(#btp-player-mount:not([hidden])) .btp-stream-info {flex-direction:row;align-items:center}
   .btp-stage.btp-web-fullscreen {position:fixed!important;inset:0!important}
@@ -2720,16 +2714,8 @@ body:is(.btp-web-theater,.btp-web-fullscreen) #btp-player-mount {--player-top:en
   #btp-stream-info {padding:7px 12px;gap:11px}
   .btp-info-channel {font-size:15px}
   .btp-info-extra {display:none}
-  .btp-main[data-panel=Info] .btp-info-title {white-space:normal;overflow-wrap:anywhere}
-  .btp-main[data-panel=Info] #btp-stream-info {flex-wrap:wrap}
-  .btp-main[data-panel=Info] .btp-stream-info-actions {width:100%;justify-content:space-around;border-top:1px solid var(--line)}
   #channel-profile {order:2;margin:0 10px;padding:16px;scroll-margin-top:calc(var(--bar) + 56.25vw + 10px)}
-  .btp-main:has(#btp-player-mount:not([hidden])):not([data-panel=Info]) #channel-profile {display:none}
-  #watch-tabs {margin:0 12px;border-bottom:1px solid var(--line)}
-  #watch-tabs button {font-size:13px;font-weight:650;border-radius:0;position:relative}
-  #watch-tabs button[aria-pressed=true] {background:linear-gradient(transparent,var(--tint))}
-  #watch-tabs button[aria-pressed=true]::after {
-    content:"";position:absolute;inset:auto 0 0;height:2px;background:var(--glow)}
+  .btp-main:has(#btp-player-mount:not([hidden])) #channel-profile {display:none}
   body.btp-web-theater .btp-main:has(#btp-stage) {padding:0}
 }
 @media(max-width:900px) and (orientation:portrait) {
@@ -2750,7 +2736,7 @@ body:is(.btp-web-theater,.btp-web-fullscreen) #btp-player-mount {--player-top:en
   .btp-header-btn svg,.btp-brand img {transition:transform .32s var(--snap)}
   .btp-header-btn:hover svg {transform:rotate(35deg)}
   .btp-brand:hover img {transform:rotate(-6deg)}
-  #watch-tabs button[aria-pressed=true]::after,#rail button.selected::before {animation:expand .23s var(--snap)}
+  #rail button.selected::before {animation:expand .23s var(--snap)}
   @keyframes expand {from {transform:scaleX(.15)}}
   #featured strong::before {content:"";position:absolute;inset:0;
     background:linear-gradient(105deg,transparent 28%,#ffffff38 52%,transparent 72%);transform:translateX(-110%)}
