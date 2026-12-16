@@ -3,18 +3,18 @@ import {
   TWITCH_CLIENT_ID,
   TWITCH_GQL_ENDPOINT,
   TWITCH_USHER_BASE,
-} from '../shared/constants';
+} from '../shared/constants.js';
 import type {
   ChatFragment,
   LiveStreamInfo,
   VodChatComment,
   VodStreamInfo,
-} from '../shared/types';
+} from '../shared/types.js';
 import {
   BACKUP_PLAYER_TYPES,
   hasStitchedAd,
   pickBestVariantUrl,
-} from '../player/ad-swap';
+} from '../player/ad-swap.js';
 
 const VOD_MATCH_WINDOW_MS = 180_000;
 const DEFAULT_SUPPORTED_CODECS = 'av1,h265,h264';

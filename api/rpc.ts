@@ -1,5 +1,5 @@
-import { handleBackgroundRequest } from '../src/background/index';
-import type { BackgroundRequest } from '../src/shared/types';
+import { handleBackgroundRequest } from '../src/background/index.js';
+import type { BackgroundRequest } from '../src/shared/types.js';
 
 interface RpcHttpRequest {
   method?: string;

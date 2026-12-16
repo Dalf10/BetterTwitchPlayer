@@ -1,4 +1,4 @@
-import type { ThirdPartyEmote } from '../shared/types';
+import type { ThirdPartyEmote } from '../shared/types.js';
 
 const SEVENTV_API_HOSTS = [
   'https://7tv.io/v3',

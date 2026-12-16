@@ -1,12 +1,12 @@
-import type { BackgroundRequest, BackgroundResponse } from '../shared/types';
-import { fetch7TvEmotes } from './seventv-api';
+import type { BackgroundRequest, BackgroundResponse } from '../shared/types.js';
+import { fetch7TvEmotes } from './seventv-api.js';
 import {
   fetchBackupLivePlaylist,
   fetchFullLiveStreamInfo,
   fetchFullVodStreamInfo,
   fetchVodCommentsAtOffset,
   fetchVodMasterPlaylist,
-} from './twitch-api';
+} from './twitch-api.js';
 
 async function fetchTextResource(url: string): Promise<string> {
   const response = await fetch(url);
