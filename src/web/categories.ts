@@ -1,6 +1,12 @@
 import { ordered } from './search-order';
 import { button } from './shell';
 import {
+  createCategorySkeletonGrid,
+  createEmptyState,
+  createStreamSkeletonGrid,
+  setButtonLoading,
+} from './skeletons';
+import {
   fetchTopGamesPage,
   fetchTopStreamsPage,
   type HelixGameItem,
@@ -194,25 +200,31 @@ function mountGamesDirectory(
 
   function renderGames(): void {
     const visible = sortGames(filterGames(loadedGames, currentQuery), currentOrder);
-    grid.replaceChildren(...visible.map((g) => hooks.game(g)));
+    hooks.status(null);
     loadMoreBtn.hidden = !cursor;
     if (visible.length === 0 && loadedGames.length > 0) {
-      hooks.status(`Nessuna categoria trovata per "${currentQuery.trim()}".`);
-    } else if (loadedGames.length > 0) {
-      hooks.status(null);
+      grid.replaceChildren(
+        createEmptyState(
+          `Nessuna categoria trovata per "${currentQuery.trim()}"`,
+          'Prova a cercare un altro gioco o rimuovi il filtro.',
+          'category'
+        )
+      );
+      return;
     }
+    grid.replaceChildren(...visible.map((g) => hooks.game(g)));
   }
 
   async function loadPage(after?: string): Promise<void> {
     const seq = ++requestSeq;
     const signal = nextSignal();
     const isAppend = Boolean(after);
+    hooks.status(null);
     if (!isAppend) {
-      hooks.status('Caricamento categorie Twitch...');
       loadMoreBtn.hidden = true;
+      grid.replaceChildren(createCategorySkeletonGrid(18));
     } else {
-      loadMoreBtn.disabled = true;
-      loadMoreBtn.textContent = 'Caricamento...';
+      setButtonLoading(loadMoreBtn, true, 'Carica altre categorie');
     }
     try {
       const page = await fetchTopGamesPage(
@@ -227,11 +239,14 @@ function mountGamesDirectory(
       loadedGames = isAppend ? [...loadedGames, ...page.games] : page.games;
       cursor = page.cursor;
       if (loadedGames.length === 0) {
-        grid.replaceChildren();
-        hooks.status(
-          currentQuery.trim()
-            ? `Nessuna categoria trovata per "${currentQuery.trim()}".`
-            : 'Nessuna categoria disponibile al momento.'
+        grid.replaceChildren(
+          createEmptyState(
+            currentQuery.trim()
+              ? `Nessuna categoria trovata per "${currentQuery.trim()}"`
+              : 'Nessuna categoria disponibile',
+            'Prova un altro termine di ricerca o ricarica la sezione.',
+            'category'
+          )
         );
         loadMoreBtn.hidden = true;
         return;
@@ -239,10 +254,10 @@ function mountGamesDirectory(
       renderGames();
     } catch (err) {
       if (isDisposed() || seq !== requestSeq || (err as Error)?.name === 'AbortError') return;
+      if (!isAppend) grid.replaceChildren();
       hooks.status(err instanceof Error ? err.message : 'Errore caricamento categorie.', true);
     } finally {
-      loadMoreBtn.disabled = false;
-      loadMoreBtn.textContent = 'Carica altre categorie';
+      setButtonLoading(loadMoreBtn, false, 'Carica altre categorie');
     }
   }
 
@@ -384,13 +399,12 @@ function mountCategoryDetail(
     const seq = ++requestSeq;
     const signal = nextSignal();
     const isAppend = Boolean(after);
+    hooks.status(null);
     if (!isAppend) {
-      grid.replaceChildren();
       loadMoreBtn.hidden = true;
-      hooks.status(`Caricamento canali live per ${category.name}...`);
+      grid.replaceChildren(createStreamSkeletonGrid(8));
     } else {
-      loadMoreBtn.disabled = true;
-      loadMoreBtn.textContent = 'Caricamento...';
+      setButtonLoading(loadMoreBtn, true, 'Carica altri canali');
     }
 
     try {
@@ -407,18 +421,23 @@ function mountCategoryDetail(
       liveItems = isAppend ? [...liveItems, ...page.streams] : page.streams;
       cursor = page.cursor;
       if (liveItems.length === 0) {
-        hooks.status(`Nessun canale in diretta in ${category.name}.`);
+        grid.replaceChildren(
+          createEmptyState(
+            `Nessun canale live in ${category.name}`,
+            liveLanguage ? 'Prova a cambiare il filtro lingua.' : 'Torna più tardi o cambia categoria.',
+            'live'
+          )
+        );
         loadMoreBtn.hidden = true;
         return;
       }
-      hooks.status(null);
       renderResults();
     } catch (err) {
       if (isDisposed() || seq !== requestSeq || (err as Error)?.name === 'AbortError') return;
+      if (!isAppend) grid.replaceChildren();
       hooks.status(err instanceof Error ? err.message : 'Errore caricamento categoria.', true);
     } finally {
-      loadMoreBtn.disabled = false;
-      loadMoreBtn.textContent = 'Carica altri canali';
+      setButtonLoading(loadMoreBtn, false, 'Carica altri canali');
     }
   }
 

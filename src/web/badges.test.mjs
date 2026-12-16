@@ -16,7 +16,7 @@ it('keeps IRC badges for the built web sidebar without changing overlay or exten
   try {
     const dir = join(cwd, 'src/web');
     mkdirSync(dir, {recursive:true});
-    for (const asset of ['index.html','web.css','profile.css','categories.css','manifest.webmanifest','sw.js']) {
+    for (const asset of ['index.html','web.css','profile.css','categories.css','design-system.css','manifest.webmanifest','sw.js']) {
       writeFileSync(join(dir,asset), '');
     }
     const source = file => JSON.stringify(resolve('src',file));

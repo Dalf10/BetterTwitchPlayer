@@ -1,6 +1,12 @@
 import { sortCategoryVideos, type CategoryMediaSort } from './categories';
 import { byId, button } from './shell';
 import {
+  createEmptyState,
+  createMediaCardSkeletonGrid,
+  createProfileSkeleton,
+  setButtonLoading,
+} from './skeletons';
+import {
   fetchMedia,
   fetchProfiles,
   type ChannelProfile,
@@ -198,7 +204,12 @@ export async function showProfile(
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   link.textContent = 'Profilo Twitch ↗';
-  area.replaceChildren(label('small', 'Profilo del canale'), title, link);
+  if (callbacks?.standalone) {
+    area.classList.add('is-rich');
+    area.replaceChildren(createProfileSkeleton());
+  } else {
+    area.replaceChildren(label('small', 'Profilo del canale'), title, link);
+  }
 
   const [user] = await fetchProfiles([login], Boolean(callbacks), signal).catch(() => []);
   if (!user || seq !== profileSeq || user.login !== login) return;
@@ -475,8 +486,11 @@ function renderRichProfile(
 
       const grid = document.createElement('div');
       grid.className = 'btp-prof-media-grid';
-      const emptyMsg = label('p', 'Caricamento contenuti...');
-      emptyMsg.className = 'btp-prof-empty';
+      grid.appendChild(createMediaCardSkeletonGrid(8));
+
+      const emptyWrap = document.createElement('div');
+      emptyWrap.className = 'btp-prof-empty-wrap';
+      emptyWrap.hidden = true;
 
       const moreWrap = document.createElement('div');
       moreWrap.className = 'btp-prof-more-wrap';
@@ -487,36 +501,41 @@ function renderRichProfile(
       moreBtn.hidden = true;
       moreWrap.appendChild(moreBtn);
 
-      panelEl.replaceChildren(bar, emptyMsg, grid, moreWrap);
+      panelEl.replaceChildren(bar, emptyWrap, grid, moreWrap);
     }
 
-    const emptyMsg = panelEl.querySelector<HTMLElement>('.btp-prof-empty');
+    const emptyWrap = panelEl.querySelector<HTMLElement>('.btp-prof-empty-wrap');
     const moreBtn = panelEl.querySelector<HTMLButtonElement>('.btp-dir-more-btn');
     if (isAppend && moreBtn) {
-      moreBtn.disabled = true;
-      moreBtn.textContent = 'Caricamento...';
+      setButtonLoading(moreBtn, true, 'Carica altri');
     }
 
     function drawMediaGrid() {
       const grid = panelEl.querySelector<HTMLElement>('.btp-prof-media-grid');
-      const status = panelEl.querySelector<HTMLElement>('.btp-prof-empty');
+      const status = panelEl.querySelector<HTMLElement>('.btp-prof-empty-wrap');
       const nextBtn = panelEl.querySelector<HTMLButtonElement>('.btp-dir-more-btn');
       if (!grid || !status) return;
       const sorted = sortCategoryVideos(mediaItems, mediaSort);
       if (sorted.length === 0) {
         grid.replaceChildren();
-        status.textContent = isClip
-          ? 'Nessuna clip trovata per questo periodo.'
-          : 'Nessun contenuto trovato in questa sezione.';
+        status.replaceChildren(
+          createEmptyState(
+            isClip ? 'Nessuna clip disponibile' : 'Nessun contenuto disponibile',
+            isClip
+              ? 'Nessuna clip trovata per il periodo selezionato.'
+              : 'Lo streamer non ha contenuti in questa sezione.',
+            'video'
+          )
+        );
         status.hidden = false;
       } else {
         status.hidden = true;
+        status.replaceChildren();
         grid.replaceChildren(...sorted.map((v) => callbacks.renderVideo!(v, isClip)));
       }
       if (nextBtn) {
         nextBtn.hidden = !mediaCursor;
-        nextBtn.disabled = false;
-        nextBtn.textContent = 'Carica altri';
+        setButtonLoading(nextBtn, false, 'Carica altri');
       }
     }
 
@@ -539,14 +558,16 @@ function renderRichProfile(
       drawMediaGrid();
     } catch (err) {
       if (!isCurrent() || reqId !== mediaSeq || (err as Error)?.name === 'AbortError') return;
-      if (emptyMsg) {
-        emptyMsg.hidden = false;
-        emptyMsg.textContent =
+      const grid = panelEl.querySelector<HTMLElement>('.btp-prof-media-grid');
+      if (!isAppend) grid?.replaceChildren();
+      if (emptyWrap) {
+        emptyWrap.hidden = false;
+        const msg =
           err instanceof Error ? err.message : 'Impossibile caricare i contenuti del canale.';
+        emptyWrap.replaceChildren(createEmptyState('Errore caricamento', msg, 'video'));
       }
       if (moreBtn) {
-        moreBtn.disabled = false;
-        moreBtn.textContent = 'Carica altri';
+        setButtonLoading(moreBtn, false, 'Carica altri');
       }
     }
   }

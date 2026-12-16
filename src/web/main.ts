@@ -1,4 +1,11 @@
 import { mountDirectory } from './categories';
+import {
+  createCategoryDetailSkeleton,
+  createEmptyState,
+  createHomeSkeleton,
+  createSearchSkeleton,
+  createStreamSkeletonGrid,
+} from './skeletons';
 import { ordered } from './search-order';
 import { ChatComposer } from './chat-composer';
 import { fetchProfiles, fetchBadges } from './twitch-client';
@@ -715,7 +722,17 @@ class BetterTwitchWebApp {
     if (seq !== this.browseLoadSeq || !this.browsing) return;
     byId('view-title').textContent = targeted ? 'Potrebbero piacerti · ' + game : 'In diretta in italiano';
     if (!followed.length && matches.length) this.feature(matches.splice(0,1));
-    this.setBrowseStatus(matches.length || followed.length || byId('featured').childElementCount ? null : 'Nessuna diretta disponibile.');
+    this.setBrowseStatus(null);
+    if (!matches.length && !followed.length && !byId('featured').childElementCount) {
+      this.browseGridEl.replaceChildren(
+        createEmptyState(
+          'Nessuna diretta disponibile',
+          'Prova a ricaricare tra qualche istante o esplora le categorie live.',
+          'live'
+        )
+      );
+      return;
+    }
     this.browseGridEl.replaceChildren(...matches.slice(0,12).map(s => this.createStreamCard(s)));
   }
 
@@ -1017,8 +1034,8 @@ class BetterTwitchWebApp {
     const seq = ++this.browseLoadSeq;
     const tab = this.activeBrowseTab;
     if (tab === 'top-streams' && this.selectedCategory && !this.selectedCategory.name) {
-      this.browseGridEl.replaceChildren();
-      this.setBrowseStatus('Caricamento categoria…');
+      this.setBrowseStatus(null);
+      this.browseGridEl.replaceChildren(createCategoryDetailSkeleton());
       try {
         const game = await fetchGame(this.selectedCategory.id);
         if (!this.browsing || seq !== this.browseLoadSeq) return;
@@ -1030,7 +1047,10 @@ class BetterTwitchWebApp {
         }
         this.selectedCategory = game;
       } catch (error) {
-        if (this.browsing && seq === this.browseLoadSeq) this.setBrowseStatus(this.formatBrowseError(error), true);
+        if (this.browsing && seq === this.browseLoadSeq) {
+          this.browseGridEl.replaceChildren();
+          this.setBrowseStatus(this.formatBrowseError(error), true);
+        }
         return;
       }
     }
@@ -1049,7 +1069,18 @@ class BetterTwitchWebApp {
     document.querySelectorAll<HTMLElement>('#rail [data-view]').forEach(el =>
       el.classList.toggle('selected',el.dataset.view === tab));
     if (tab === 'history') {
-      this.setBrowseStatus(this.recentTargets.length ? null : 'La cronologia è vuota.');
+      this.setBrowseStatus(null);
+      if (this.recentTargets.length === 0) {
+        this.browseGridEl.replaceChildren(
+          createEmptyState(
+            'La cronologia è vuota',
+            'I canali e i VOD che guardi appariranno qui automaticamente.',
+            'history'
+          )
+        );
+      } else {
+        this.browseGridEl.replaceChildren();
+      }
       return;
     }
     this.followedLoginCtaEl.hidden = true;
@@ -1064,8 +1095,8 @@ class BetterTwitchWebApp {
         return;
       }
 
-      this.browseGridEl.replaceChildren();
-      this.setBrowseStatus('Caricamento canali seguiti live...');
+      this.setBrowseStatus(null);
+      this.browseGridEl.replaceChildren(createStreamSkeletonGrid(8));
       try {
         const streams = await fetchFollowedStreams();
         if (seq !== this.browseLoadSeq || !this.browsing) {
@@ -1073,10 +1104,15 @@ class BetterTwitchWebApp {
         }
         if (streams.length === 0) {
           void this.populateOnline();
-          this.setBrowseStatus('Nessuno dei canali che segui è attualmente in diretta.');
+          this.browseGridEl.replaceChildren(
+            createEmptyState(
+              'Nessun seguito in diretta',
+              'Nessuno dei canali che segui sta trasmettendo al momento.',
+              'live'
+            )
+          );
           return;
         }
-        this.setBrowseStatus(null);
         this.renderStreamCards(this.browseGridEl, streams);
       } catch (err) {
         if (seq !== this.browseLoadSeq || !this.browsing) {
@@ -1086,10 +1122,12 @@ class BetterTwitchWebApp {
           this.authState = { authenticated: false, user: null };
           void this.populateOnline();
           this.renderAuthState();
+          this.browseGridEl.replaceChildren();
           this.setBrowseStatus(null);
           this.followedLoginCtaEl.hidden = false;
           return;
         }
+        this.browseGridEl.replaceChildren();
         this.setBrowseStatus(this.formatBrowseError(err), true);
       }
       return;
@@ -1112,13 +1150,15 @@ class BetterTwitchWebApp {
     }
 
     if (tab === 'top-streams') {
-      this.browseGridEl.replaceChildren();
-      this.setBrowseStatus('Caricamento stream live...');
+      this.setBrowseStatus(null);
+      this.browseGridEl.replaceChildren(createHomeSkeleton());
       try {
         await this.loadHome(seq);
       } catch (err) {
-        if (seq === this.browseLoadSeq && this.browsing)
+        if (seq === this.browseLoadSeq && this.browsing) {
+          this.browseGridEl.replaceChildren();
           this.setBrowseStatus(this.formatBrowseError(err), true);
+        }
       }
       return;
     }
@@ -1126,36 +1166,57 @@ class BetterTwitchWebApp {
     // tab === 'search'
     const query = this.lastSearchQuery.trim();
     if (!query) {
-      this.browseGridEl.replaceChildren();
-      this.setBrowseStatus('Inserisci un termine per cercare canali o categorie su Twitch.');
+      this.setBrowseStatus(null);
+      this.browseGridEl.replaceChildren(
+        createEmptyState(
+          'Cerca su Twitch',
+          'Inserisci il nome di uno streamer, una categoria o incolla un link Twitch.',
+          'search'
+        )
+      );
       return;
     }
 
     this.updateDirectChannelAction(query);
-    this.browseGridEl.replaceChildren();
-    this.setBrowseStatus(`Ricerca "${query}" su Twitch...`);
+    this.setBrowseStatus(null);
+    this.browseGridEl.replaceChildren(createSearchSkeleton());
     try {
       const results = await searchTwitch(query);
       if (seq !== this.browseLoadSeq || !this.browsing) {
         return;
       }
       if (results.channels.length === 0 && results.categories.length === 0) {
-        this.setBrowseStatus(`Nessun risultato trovato per "${query}".`);
+        this.browseGridEl.replaceChildren(
+          createEmptyState(
+            `Nessun risultato per "${query}"`,
+            'Controlla eventuali errori di battitura o prova un altro termine.',
+            'search'
+          )
+        );
         return;
       }
-      this.setBrowseStatus(null);
       this.resultTools(true, (kind,order) => {
         this.searchDirectRowEl.hidden = kind === 'games' || kind === 'live' || !this.searchDirectBtn.onclick;
         const channels = kind === 'games' ? [] : results.channels.filter(ch => kind !== 'live' || ch.isLive);
         const games = kind === 'all' || kind === 'games' ? [...results.categories] : [];
         if (order === 'name') games.sort((a,b) => a.name.localeCompare(b.name,'it'));
-        this.setBrowseStatus(channels.length || games.length ? null : 'Nessun risultato con questi filtri.');
+        if (!channels.length && !games.length) {
+          this.browseGridEl.replaceChildren(
+            createEmptyState(
+              'Nessun risultato con questi filtri',
+              'Modifica il filtro o il criterio di ordinamento.',
+              'search'
+            )
+          );
+          return;
+        }
         this.renderSearchResults(ordered(channels,order),games);
       });
     } catch (err) {
       if (seq !== this.browseLoadSeq || !this.browsing) {
         return;
       }
+      this.browseGridEl.replaceChildren();
       this.setBrowseStatus(this.formatBrowseError(err), true);
     }
   }

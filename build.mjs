@@ -187,6 +187,7 @@ async function buildWebApp() {
     }],
     entryPoints: [path.join(webSrcDir, 'main.ts')],
     outfile: path.join(distWebDir, 'app.js'),
+    define: { __HLS_PROXY_URL__: JSON.stringify(process.env.HLS_PROXY_URL ?? '') },
     bundle: true,
     format: 'iife',
     platform: 'browser',
@@ -195,7 +196,7 @@ async function buildWebApp() {
     sourcemap: false,
   });
 
-  const styles = ['web.css', 'profile.css', 'categories.css']
+  const styles = ['web.css', 'profile.css', 'categories.css', 'design-system.css']
     .map(file => fs.readFileSync(path.join(webSrcDir, file), 'utf8'));
   fs.writeFileSync(path.join(distWebDir, 'web.css'), styles.join('\n'));
 
