@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
+import Hls from 'hls.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   onStorageChanged,
   sendBackgroundRequest,
   storageGet,
   storageSet,
+  toProxiedMediaUrl,
 } from '../src/platform/bridge';
 import { HlsDvrEngine } from '../src/player/hls-dvr-engine';
 import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from '../src/shared/constants';
@@ -266,6 +268,207 @@ describe('platform bridge', () => {
       expect(videoIos.playsInline).toBe(true);
       expect(videoIos.disableRemotePlayback).toBe(true);
       iosEngine.destroy();
+    });
+  });
+
+  describe('toProxiedMediaUrl', () => {
+    it('returns URLs unchanged when running inside the Chrome extension', () => {
+      vi.stubGlobal('chrome', {
+        runtime: { id: 'abcdefghijklmnop' },
+      });
+
+      const urls = [
+        'https://usher.ttvnw.net/api/channel/hls/streamer.m3u8?sig=abc',
+        'https://video-weaver.lax01.hls.ttvnw.net/v1/playlist/master.m3u8',
+        'https://d2nvs31859zcd8.cloudfront.net/vod123/chunked/index-dvr.m3u8',
+        'https://video-edge-c2c48c.lax01.ttvnw.net/v1/segment/123.ts',
+        'btp-dvr://playlist.m3u8',
+      ];
+
+      for (const url of urls) {
+        expect(toProxiedMediaUrl(url)).toBe(url);
+      }
+    });
+
+    it('proxies blocked Twitch and CloudFront HTTPS origins on the Web App while preserving CORS-enabled and special URLs', () => {
+      const usherUrl = 'https://usher.ttvnw.net/api/channel/hls/streamer.m3u8?sig=abc&token=%7B%7D';
+      const hlsEdgeUrl = 'https://video-weaver.fra02.hls.ttvnw.net/v1/playlist/1080p.m3u8';
+      const cloudfrontUrl = 'https://d2nvs31859zcd8.cloudfront.net/abc/chunked/index-dvr.m3u8';
+
+      expect(toProxiedMediaUrl(usherUrl)).toBe(
+        `/api/hls-proxy?url=${encodeURIComponent(usherUrl)}`
+      );
+      expect(toProxiedMediaUrl(hlsEdgeUrl)).toBe(
+        `/api/hls-proxy?url=${encodeURIComponent(hlsEdgeUrl)}`
+      );
+      expect(toProxiedMediaUrl(cloudfrontUrl)).toBe(
+        `/api/hls-proxy?url=${encodeURIComponent(cloudfrontUrl)}`
+      );
+
+      const passthroughUrls = [
+        'btp-dvr://playlist.m3u8',
+        'btp-dvr://segment/42',
+        '/api/hls-proxy?url=https%3A%2F%2Fusher.ttvnw.net%2Ftest.m3u8',
+        'blob:https://bettertwitchplayer.vercel.app/1234-5678',
+        'https://video-edge-c2c48c.lax01.ttvnw.net/v1/segment/seg-1.ts',
+        'http://usher.ttvnw.net/api/channel/hls/streamer.m3u8',
+        'https://notcloudfront.net/index-dvr.m3u8',
+      ];
+
+      for (const url of passthroughUrls) {
+        expect(toProxiedMediaUrl(url)).toBe(url);
+      }
+    });
+
+    it('proxies playlist & fragment loader requests in HlsDvrEngine on Web App and restores original URLs before callbacks', () => {
+      const seenContexts: Array<{ requestedUrl: string }> = [];
+      const loadSpy = vi
+        .spyOn(
+          Hls.DefaultConfig.loader.prototype as {
+            load: (
+              context: { url: string; type: string },
+              config: unknown,
+              callbacks: {
+                onSuccess: (
+                  res: { url: string; data: unknown },
+                  stats: unknown,
+                  ctx: { url: string; type: string },
+                  details: unknown
+                ) => void;
+              }
+            ) => void;
+          },
+          'load'
+        )
+        .mockImplementation((context, _config, callbacks) => {
+          seenContexts.push({ requestedUrl: context.url });
+          // Simulate browser returning the proxied URL on response.url
+          callbacks.onSuccess(
+            {
+              url: `https://bettertwitchplayer.vercel.app${context.url}`,
+              data: '#EXTM3U\n#EXT-X-VERSION:3\n',
+            },
+            {
+              aborted: false,
+              loaded: 24,
+              retry: 0,
+              total: 24,
+              chunkCount: 1,
+              bwEstimate: 1_000_000,
+              loading: { start: 0, first: 1, end: 2 },
+              parsing: { start: 0, end: 0 },
+              buffering: { start: 0, first: 0, end: 0 },
+            },
+            context,
+            null
+          );
+        });
+
+      const video = document.createElement('video');
+      const engine = new HlsDvrEngine(video, {
+        ...DEFAULT_SETTINGS,
+        bufferProfile: 'smooth',
+      });
+
+      const vodPlaylistUrl =
+        'https://d2nvs31859zcd8.cloudfront.net/vod123/chunked/index-dvr.m3u8';
+      engine.loadVod({
+        vodId: 'vod123',
+        title: 'Test VOD',
+        channel: 'streamer',
+        lengthSeconds: 120,
+        vodMasterPlaylistUrl: vodPlaylistUrl,
+        vodMasterPlaylistText: '#EXTM3U',
+      });
+
+      const hlsInstance = (
+        engine as unknown as {
+          hls: {
+            config: {
+              pLoader: new (cfg: unknown) => {
+                load: (
+                  ctx: { type: string; url: string },
+                  cfg: unknown,
+                  cb: {
+                    onSuccess: (
+                      res: { url: string; data: unknown },
+                      stats: unknown,
+                      ctx: { type: string; url: string }
+                    ) => void;
+                    onError: () => void;
+                    onTimeout: () => void;
+                  }
+                ) => void;
+              };
+              fLoader: new (cfg: unknown) => {
+                load: (
+                  ctx: { type: string; url: string },
+                  cfg: unknown,
+                  cb: {
+                    onSuccess: (
+                      res: { url: string; data: unknown },
+                      stats: unknown,
+                      ctx: { type: string; url: string }
+                    ) => void;
+                    onError: () => void;
+                    onTimeout: () => void;
+                  }
+                ) => void;
+              };
+            };
+          };
+        }
+      ).hls;
+
+      expect(loadSpy).toHaveBeenCalled();
+      expect(seenContexts[0].requestedUrl).toBe(
+        `/api/hls-proxy?url=${encodeURIComponent(vodPlaylistUrl)}`
+      );
+
+      // Verify VOD playlist loader restores original URL on response & context
+      const pLoader = new hlsInstance.config.pLoader(hlsInstance.config);
+      let playlistCallbackRes: { url: string; ctxUrl: string } | null = null;
+      pLoader.load(
+        { type: 'level', url: vodPlaylistUrl },
+        {},
+        {
+          onSuccess: (res, _stats, ctx) => {
+            playlistCallbackRes = { url: res.url, ctxUrl: ctx.url };
+          },
+          onError: () => {},
+          onTimeout: () => {},
+        }
+      );
+      expect(playlistCallbackRes).toEqual({
+        url: vodPlaylistUrl,
+        ctxUrl: vodPlaylistUrl,
+      });
+
+      // Verify CloudFront fragment loader proxies request & restores original URL
+      const vodSegUrl =
+        'https://d2nvs31859zcd8.cloudfront.net/vod123/chunked/10.ts';
+      const fLoader = new hlsInstance.config.fLoader(hlsInstance.config);
+      let fragCallbackRes: { url: string; ctxUrl: string } | null = null;
+      fLoader.load(
+        { type: 'media-fragment', url: vodSegUrl },
+        {},
+        {
+          onSuccess: (res, _stats, ctx) => {
+            fragCallbackRes = { url: res.url, ctxUrl: ctx.url };
+          },
+          onError: () => {},
+          onTimeout: () => {},
+        }
+      );
+      expect(seenContexts[seenContexts.length - 1].requestedUrl).toBe(
+        `/api/hls-proxy?url=${encodeURIComponent(vodSegUrl)}`
+      );
+      expect(fragCallbackRes).toEqual({
+        url: vodSegUrl,
+        ctxUrl: vodSegUrl,
+      });
+
+      engine.destroy();
     });
   });
 });

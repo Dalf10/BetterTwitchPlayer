@@ -9,6 +9,7 @@ import Hls, {
   type LoaderCallbacks,
   type LoaderConfiguration,
   type LoaderContext,
+  type LoaderOnSuccess,
   type LoaderResponse,
   type LoaderStats,
   type PlaylistLoaderConstructor,
@@ -22,7 +23,7 @@ import {
   DVR_VIRTUAL_PLAYLIST_URL,
   LIVE_EDGE_SNAP_THRESHOLD_MS,
 } from '../shared/constants';
-import { sendBackgroundRequest } from '../platform/bridge';
+import { sendBackgroundRequest, toProxiedMediaUrl } from '../platform/bridge';
 import type {
   BackgroundRequest,
   BufferProfile,
@@ -553,9 +554,52 @@ function computeEpochFromVirtualTime(
   return last.programDateTimeMs + last.duration * 1000;
 }
 
+function wrapProxiedCallbacks<T extends LoaderContext>(
+  callbacks: LoaderCallbacks<T>,
+  originalUrl: string,
+  onSuccessHandler: LoaderOnSuccess<T>
+): LoaderCallbacks<T> {
+  const wrapped: LoaderCallbacks<T> = {
+    ...callbacks,
+    onSuccess: (response, stats, ctx, networkDetails) => {
+      ctx.url = originalUrl;
+      response.url = originalUrl;
+      onSuccessHandler(response, stats, ctx, networkDetails);
+    },
+  };
+  if (typeof callbacks.onError === 'function') {
+    const origOnError = callbacks.onError;
+    wrapped.onError = (error, ctx, networkDetails, stats) => {
+      ctx.url = originalUrl;
+      origOnError(error, ctx, networkDetails, stats);
+    };
+  }
+  if (typeof callbacks.onTimeout === 'function') {
+    const origOnTimeout = callbacks.onTimeout;
+    wrapped.onTimeout = (stats, ctx, networkDetails) => {
+      ctx.url = originalUrl;
+      origOnTimeout(stats, ctx, networkDetails);
+    };
+  }
+  if (typeof callbacks.onAbort === 'function') {
+    const origOnAbort = callbacks.onAbort;
+    wrapped.onAbort = (stats, ctx, networkDetails) => {
+      ctx.url = originalUrl;
+      origOnAbort(stats, ctx, networkDetails);
+    };
+  }
+  if (typeof callbacks.onProgress === 'function') {
+    const origOnProgress = callbacks.onProgress;
+    wrapped.onProgress = (stats, ctx, data, networkDetails) => {
+      origOnProgress(stats, { ...ctx, url: originalUrl }, data, networkDetails);
+    };
+  }
+  return wrapped;
+}
+
 async function fetchTextWithFallback(url: string): Promise<string> {
   try {
-    const response = await fetch(url);
+    const response = await fetch(toProxiedMediaUrl(url));
     if (response.ok) {
       return await response.text();
     }
@@ -1641,78 +1685,108 @@ export class HlsDvrEngine {
           return;
         }
 
+        const originalUrl = context.url;
+        const requestUrl = toProxiedMediaUrl(originalUrl);
+        const isProxied = requestUrl !== originalUrl;
+        const requestContext = isProxied
+          ? { ...context, url: requestUrl }
+          : context;
+
         if (engine.mode !== 'live') {
-          super.load(context, config, callbacks);
+          if (!isProxied) {
+            super.load(context, config, callbacks);
+            return;
+          }
+          super.load(
+            requestContext,
+            config,
+            wrapProxiedCallbacks(
+              callbacks,
+              originalUrl,
+              (response, stats, ctx, networkDetails) => {
+                callbacks.onSuccess(response, stats, ctx, networkDetails);
+              }
+            )
+          );
           return;
         }
 
-        const wrappedCallbacks: LoaderCallbacks<PlaylistLoaderContext> = {
-          ...callbacks,
-          onSuccess: (response, stats, ctx, networkDetails) => {
-            const isMediaPlaylist =
-              typeof response.data === 'string' &&
-              response.data.includes('#EXTINF');
+        const handleLiveSuccess: LoaderOnSuccess<PlaylistLoaderContext> = (
+          response,
+          stats,
+          ctx,
+          networkDetails
+        ) => {
+          const isMediaPlaylist =
+            typeof response.data === 'string' &&
+            response.data.includes('#EXTINF');
 
-            if (engine.mode === 'live' && isMediaPlaylist) {
-              const playlistText = response.data as string;
-              if (engine.settings.adSwapEnabled && hasStitchedAd(playlistText)) {
-                void engine.resolveBackupPlaylist().then((clean) => {
-                  if (this.localAborted || this.localDestroyed || engine.destroyed) {
-                    return;
-                  }
-                  if (clean) {
-                    engine.lastAdSwapAtMs = Date.now();
-                    engine.setAdSwapActive(true);
-                  } else {
-                    engine.setAdSwapActive(false);
-                  }
-                  const finalResponse: LoaderResponse = clean
-                    ? {
-                        url: clean.url,
-                        data: normalizeTwitchTargetDuration(clean.text),
-                      }
-                    : response;
-                  engine.handleNetworkLoadSuccess(ctx, finalResponse);
-                  callbacks.onSuccess(finalResponse, stats, ctx, networkDetails);
-                });
-                return;
-              }
-
-              engine.setAdSwapActive(false);
-              engine.adSwapRecoveryCount = 0;
-              engine.backupVariantUrl = null;
-
-              const withPrefetch =
-                engine.settings.bufferProfile === 'ultra-low' &&
-                !engine.disablePrefetchForSession
-                  ? promoteTwitchPrefetch(playlistText)
-                  : playlistText;
-              if (withPrefetch !== playlistText) {
-                const prefetchMatch = playlistText.match(
-                  /^#EXT-X-TWITCH-PREFETCH:(.+)$/m
-                );
-                engine.lastPromotedPrefetchUrl = prefetchMatch
-                  ? prefetchMatch[1].trim()
-                  : null;
-              } else {
-                engine.lastPromotedPrefetchUrl = null;
-              }
-              const normalizedText = normalizeTwitchTargetDuration(withPrefetch);
-              const normalizedResponse =
-                normalizedText !== playlistText
-                  ? { ...response, data: normalizedText }
+          if (engine.mode === 'live' && isMediaPlaylist) {
+            const playlistText = response.data as string;
+            if (engine.settings.adSwapEnabled && hasStitchedAd(playlistText)) {
+              void engine.resolveBackupPlaylist().then((clean) => {
+                if (this.localAborted || this.localDestroyed || engine.destroyed) {
+                  return;
+                }
+                if (clean) {
+                  engine.lastAdSwapAtMs = Date.now();
+                  engine.setAdSwapActive(true);
+                } else {
+                  engine.setAdSwapActive(false);
+                }
+                const finalResponse: LoaderResponse = clean
+                  ? {
+                      url: clean.url,
+                      data: normalizeTwitchTargetDuration(clean.text),
+                    }
                   : response;
-              engine.handleNetworkLoadSuccess(ctx, normalizedResponse);
-              callbacks.onSuccess(normalizedResponse, stats, ctx, networkDetails);
+                engine.handleNetworkLoadSuccess(ctx, finalResponse);
+                callbacks.onSuccess(finalResponse, stats, ctx, networkDetails);
+              });
               return;
             }
 
-            engine.handleNetworkLoadSuccess(ctx, response);
-            callbacks.onSuccess(response, stats, ctx, networkDetails);
-          },
+            engine.setAdSwapActive(false);
+            engine.adSwapRecoveryCount = 0;
+            engine.backupVariantUrl = null;
+
+            const withPrefetch =
+              engine.settings.bufferProfile === 'ultra-low' &&
+              !engine.disablePrefetchForSession
+                ? promoteTwitchPrefetch(playlistText)
+                : playlistText;
+            if (withPrefetch !== playlistText) {
+              const prefetchMatch = playlistText.match(
+                /^#EXT-X-TWITCH-PREFETCH:(.+)$/m
+              );
+              engine.lastPromotedPrefetchUrl = prefetchMatch
+                ? prefetchMatch[1].trim()
+                : null;
+            } else {
+              engine.lastPromotedPrefetchUrl = null;
+            }
+            const normalizedText = normalizeTwitchTargetDuration(withPrefetch);
+            const normalizedResponse =
+              normalizedText !== playlistText
+                ? { ...response, data: normalizedText }
+                : response;
+            engine.handleNetworkLoadSuccess(ctx, normalizedResponse);
+            callbacks.onSuccess(normalizedResponse, stats, ctx, networkDetails);
+            return;
+          }
+
+          engine.handleNetworkLoadSuccess(ctx, response);
+          callbacks.onSuccess(response, stats, ctx, networkDetails);
         };
 
-        super.load(context, config, wrappedCallbacks);
+        const wrappedCallbacks: LoaderCallbacks<PlaylistLoaderContext> = isProxied
+          ? wrapProxiedCallbacks(callbacks, originalUrl, handleLiveSuccess)
+          : {
+              ...callbacks,
+              onSuccess: handleLiveSuccess,
+            };
+
+        super.load(requestContext, config, wrappedCallbacks);
       }
 
       override abort(): void {
@@ -1768,48 +1842,79 @@ export class HlsDvrEngine {
           return;
         }
 
+        const originalUrl = context.url;
+        const requestUrl = toProxiedMediaUrl(originalUrl);
+        const isProxied = requestUrl !== originalUrl;
+        const requestContext = isProxied
+          ? { ...context, url: requestUrl }
+          : context;
+
         if (engine.mode !== 'live') {
-          super.load(context, config, callbacks);
+          if (!isProxied) {
+            super.load(context, config, callbacks);
+            return;
+          }
+          super.load(
+            requestContext,
+            config,
+            wrapProxiedCallbacks(
+              callbacks,
+              originalUrl,
+              (response, stats, ctx, networkDetails) => {
+                callbacks.onSuccess(response, stats, ctx, networkDetails);
+              }
+            )
+          );
           return;
         }
 
         const progressiveChunks: Uint8Array[] = [];
         const upstreamOnProgress = callbacks.onProgress;
 
-        const wrappedCallbacks: LoaderCallbacks<FragmentLoaderContext> = {
-          ...callbacks,
-          onSuccess: (response, stats, ctx, networkDetails) => {
-            callbacks.onSuccess(response, stats, ctx, networkDetails);
-            if (engine.mode !== 'live' || ctx.part) {
-              progressiveChunks.length = 0;
-              return;
-            }
-            const usedProgressive =
-              getPayloadByteLength(response.data) === 0 &&
-              progressiveChunks.length > 0;
-            const fullPayload = usedProgressive
-              ? concatUint8Arrays(progressiveChunks)
-              : response.data;
+        const handleLiveSuccess: LoaderOnSuccess<FragmentLoaderContext> = (
+          response,
+          stats,
+          ctx,
+          networkDetails
+        ) => {
+          callbacks.onSuccess(response, stats, ctx, networkDetails);
+          if (engine.mode !== 'live' || ctx.part) {
             progressiveChunks.length = 0;
-            engine.handleNetworkLoadSuccess(
-              ctx,
-              {
-                ...response,
-                data: fullPayload,
-              },
-              usedProgressive
-            );
-          },
+            return;
+          }
+          const usedProgressive =
+            getPayloadByteLength(response.data) === 0 &&
+            progressiveChunks.length > 0;
+          const fullPayload = usedProgressive
+            ? concatUint8Arrays(progressiveChunks)
+            : response.data;
+          progressiveChunks.length = 0;
+          engine.handleNetworkLoadSuccess(
+            ctx,
+            {
+              ...response,
+              data: fullPayload,
+            },
+            usedProgressive
+          );
         };
+
+        const wrappedCallbacks: LoaderCallbacks<FragmentLoaderContext> = isProxied
+          ? wrapProxiedCallbacks(callbacks, originalUrl, handleLiveSuccess)
+          : {
+              ...callbacks,
+              onSuccess: handleLiveSuccess,
+            };
 
         if (typeof upstreamOnProgress === 'function') {
           wrappedCallbacks.onProgress = (stats, ctx, data, networkDetails) => {
-            upstreamOnProgress(stats, ctx, data, networkDetails);
+            const forwardCtx = isProxied ? { ...ctx, url: originalUrl } : ctx;
+            upstreamOnProgress(stats, forwardCtx, data, networkDetails);
             if (
               engine.mode === 'live' &&
               !engine.adSwapActive &&
               !ctx.part &&
-              !ctx.url.toLowerCase().includes('stitched-ad')
+              !originalUrl.toLowerCase().includes('stitched-ad')
             ) {
               const copied = cloneToArrayBuffer(data);
               if (copied && copied.byteLength > 0) {
@@ -1819,7 +1924,7 @@ export class HlsDvrEngine {
           };
         }
 
-        super.load(context, config, wrappedCallbacks);
+        super.load(requestContext, config, wrappedCallbacks);
       }
 
       override abort(): void {
@@ -2181,7 +2286,7 @@ export class HlsDvrEngine {
 
         if (seg.initSegmentUrl && !this.ringBuffer.getInitSegment(seg.initSegmentUrl)) {
           try {
-            const initResp = await fetch(seg.initSegmentUrl);
+            const initResp = await fetch(toProxiedMediaUrl(seg.initSegmentUrl));
             if (initResp.ok) {
               const initBuf = await initResp.arrayBuffer();
               if (this.shouldContinuePolling()) {
@@ -2193,7 +2298,7 @@ export class HlsDvrEngine {
           }
         }
 
-        const segResp = await fetch(seg.url);
+        const segResp = await fetch(toProxiedMediaUrl(seg.url));
         if (!segResp.ok) {
           continue;
         }

@@ -9,6 +9,39 @@ interface BridgeStorageEventDetail {
   newValue: unknown;
 }
 
+/**
+ * Rewrites Twitch / CloudFront HLS URLs lacking CORS headers through `/api/hls-proxy`
+ * when running in the standalone Web App, while leaving Chrome extension requests untouched.
+ */
+export function toProxiedMediaUrl(url: string): string {
+  if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
+    return url;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return url;
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const isBlockedOrigin =
+    host === 'usher.ttvnw.net' ||
+    (host.endsWith('.hls.ttvnw.net') && host.length > '.hls.ttvnw.net'.length) ||
+    (host.endsWith('.cloudfront.net') && host.length > '.cloudfront.net'.length);
+
+  if (!isBlockedOrigin) {
+    return url;
+  }
+
+  return `/api/hls-proxy?url=${encodeURIComponent(url)}`;
+}
+
 function getChromeStorageArea(
   area: StorageAreaName = 'sync'
 ): chrome.storage.StorageArea | null {
