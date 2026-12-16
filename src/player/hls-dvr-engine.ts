@@ -23,6 +23,7 @@ import {
   DVR_VIRTUAL_PLAYLIST_URL,
   LIVE_EDGE_SNAP_THRESHOLD_MS,
 } from '../shared/constants';
+import { wrapProxiedCallbacks } from './hls-proxy-loader';
 import { sendBackgroundRequest, toProxiedMediaUrl } from '../platform/bridge';
 import type {
   BackgroundRequest,
@@ -552,49 +553,6 @@ function computeEpochFromVirtualTime(
   }
   const last = segments[segments.length - 1];
   return last.programDateTimeMs + last.duration * 1000;
-}
-
-function wrapProxiedCallbacks<T extends LoaderContext>(
-  callbacks: LoaderCallbacks<T>,
-  originalUrl: string,
-  onSuccessHandler: LoaderOnSuccess<T>
-): LoaderCallbacks<T> {
-  const wrapped: LoaderCallbacks<T> = {
-    ...callbacks,
-    onSuccess: (response, stats, ctx, networkDetails) => {
-      ctx.url = originalUrl;
-      response.url = originalUrl;
-      onSuccessHandler(response, stats, ctx, networkDetails);
-    },
-  };
-  if (typeof callbacks.onError === 'function') {
-    const origOnError = callbacks.onError;
-    wrapped.onError = (error, ctx, networkDetails, stats) => {
-      ctx.url = originalUrl;
-      origOnError(error, ctx, networkDetails, stats);
-    };
-  }
-  if (typeof callbacks.onTimeout === 'function') {
-    const origOnTimeout = callbacks.onTimeout;
-    wrapped.onTimeout = (stats, ctx, networkDetails) => {
-      ctx.url = originalUrl;
-      origOnTimeout(stats, ctx, networkDetails);
-    };
-  }
-  if (typeof callbacks.onAbort === 'function') {
-    const origOnAbort = callbacks.onAbort;
-    wrapped.onAbort = (stats, ctx, networkDetails) => {
-      ctx.url = originalUrl;
-      origOnAbort(stats, ctx, networkDetails);
-    };
-  }
-  if (typeof callbacks.onProgress === 'function') {
-    const origOnProgress = callbacks.onProgress;
-    wrapped.onProgress = (stats, ctx, data, networkDetails) => {
-      origOnProgress(stats, { ...ctx, url: originalUrl }, data, networkDetails);
-    };
-  }
-  return wrapped;
 }
 
 async function fetchTextWithFallback(url: string): Promise<string> {

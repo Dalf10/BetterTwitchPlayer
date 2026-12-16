@@ -8,6 +8,7 @@ import {
   storageSet,
   toProxiedMediaUrl,
 } from '../src/platform/bridge';
+import { VodFrameScrubber } from '../src/player/storyboard-preview';
 import { HlsDvrEngine } from '../src/player/hls-dvr-engine';
 import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from '../src/shared/constants';
 import {
@@ -279,6 +280,7 @@ describe('platform bridge', () => {
 
       const urls = [
         'https://usher.ttvnw.net/api/channel/hls/streamer.m3u8?sig=abc',
+        'https://use11.playlist.ttvnw.net/v1/playlist/abc',
         'https://video-weaver.lax01.hls.ttvnw.net/v1/playlist/master.m3u8',
         'https://d2nvs31859zcd8.cloudfront.net/vod123/chunked/index-dvr.m3u8',
         'https://video-edge-c2c48c.lax01.ttvnw.net/v1/segment/123.ts',
@@ -291,6 +293,8 @@ describe('platform bridge', () => {
     });
 
     it('proxies blocked Twitch and CloudFront HTTPS origins on the Web App while preserving CORS-enabled and special URLs', () => {
+      const live = 'https://use11.playlist.ttvnw.net/v1/playlist/abc?sig=a%2Bb&part=2';
+      expect(toProxiedMediaUrl(live)).toBe('/api/hls-proxy?url=' + encodeURIComponent(live));
       const usherUrl = 'https://usher.ttvnw.net/api/channel/hls/streamer.m3u8?sig=abc&token=%7B%7D';
       const hlsEdgeUrl = 'https://video-weaver.fra02.hls.ttvnw.net/v1/playlist/1080p.m3u8';
       const cloudfrontUrl = 'https://d2nvs31859zcd8.cloudfront.net/abc/chunked/index-dvr.m3u8';
@@ -317,6 +321,26 @@ describe('platform bridge', () => {
 
       for (const url of passthroughUrls) {
         expect(toProxiedMediaUrl(url)).toBe(url);
+      }
+    });
+
+    it('routes the 160p preview playlist through the web proxy during prewarm', () => {
+      vi.useFakeTimers();
+      const url = 'https://d2vi6trrdongqn.cloudfront.net/vod/160p30/index-dvr.m3u8';
+      const scrubber = new VodFrameScrubber(url);
+      vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+      vi.spyOn(Hls, 'isSupported').mockReturnValue(true);
+      const load = vi.spyOn(Hls.DefaultConfig.loader.prototype, 'load').mockImplementation(() => {});
+      try {
+        scrubber.prewarm(0);
+        vi.advanceTimersByTime(0);
+        expect(load.mock.calls[0]?.[0]).toMatchObject({
+          url: '/api/hls-proxy?url=' + encodeURIComponent(url),
+        });
+      } finally {
+        scrubber.destroy();
+        vi.useRealTimers();
+        vi.restoreAllMocks();
       }
     });
 

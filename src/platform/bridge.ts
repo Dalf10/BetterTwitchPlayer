@@ -32,6 +32,7 @@ export function toProxiedMediaUrl(url: string): string {
   const host = parsed.hostname.toLowerCase();
   const isBlockedOrigin =
     host === 'usher.ttvnw.net' ||
+    host.endsWith('.playlist.ttvnw.net') ||
     (host.endsWith('.hls.ttvnw.net') && host.length > '.hls.ttvnw.net'.length) ||
     (host.endsWith('.cloudfront.net') && host.length > '.cloudfront.net'.length);
 

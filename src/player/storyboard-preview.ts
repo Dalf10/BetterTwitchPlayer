@@ -1,4 +1,6 @@
 import Hls from 'hls.js';
+import { toProxiedMediaUrl } from '../platform/bridge';
+import { createMediaProxyLoader } from './hls-proxy-loader';
 import type { TimelinePreviewFrame, TimelineState } from '../shared/types';
 
 export interface StoryboardSheet {
@@ -748,7 +750,9 @@ export class VodFrameScrubber {
       enableWorker: true,
       autoStartLoad: false,
       lowLatencyMode: false,
-      progressive: true,
+      ...(toProxiedMediaUrl(this.variantUrl) === this.variantUrl
+        ? { progressive: true }
+        : { loader: createMediaProxyLoader() }),
       maxBufferLength: 2,
       maxMaxBufferLength: 4,
       // Keep a small 160p back-buffer (~1.5 MB) so scrubbing across nearby
