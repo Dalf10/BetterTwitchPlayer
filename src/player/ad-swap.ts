@@ -114,3 +114,56 @@ export function pickBestVariantUrl(
 
   return bestUrl;
 }
+
+const STITCHED_AD_DATERANGE = /#EXT-X-DATERANGE:([^\r\n]*CLASS="twitch-stitched-ad"[^\r\n]*)/gi;
+
+/**
+ * Returns the epoch ms at which the current stitched ad break ends, or null if unknown.
+ * Uses each ad's START-DATE + DURATION, and the pod's filled duration from the first ad,
+ * because later ads of a pod are not yet listed in the playlist.
+ */
+export function getStitchedAdEndMs(m3u8Text: string): number | null {
+  if (!m3u8Text) {
+    return null;
+  }
+  let end: number | null = null;
+  for (const match of m3u8Text.matchAll(STITCHED_AD_DATERANGE)) {
+    const attrs = match[1];
+    const start = Date.parse(/START-DATE="([^"]+)"/i.exec(attrs)?.[1] ?? '');
+    if (!Number.isFinite(start)) {
+      continue;
+    }
+    const duration = Number.parseFloat(/(?:^|,)DURATION=([\d.]+)/i.exec(attrs)?.[1] ?? '');
+    const podPosition = Number.parseInt(/X-TV-TWITCH-AD-POD-POSITION="(\d+)"/i.exec(attrs)?.[1] ?? '', 10);
+    const podFilled = Number.parseFloat(/X-TV-TWITCH-AD-POD-FILLED-DURATION="([\d.]+)"/i.exec(attrs)?.[1] ?? '');
+    const candidates = [
+      Number.isFinite(duration) ? start + duration * 1000 : NaN,
+      podPosition === 0 && Number.isFinite(podFilled) ? start + podFilled * 1000 : NaN,
+    ];
+    for (const c of candidates) {
+      if (Number.isFinite(c) && (end === null || c > end)) {
+        end = c;
+      }
+    }
+  }
+  return end;
+}
+
+/**
+ * Like hasStitchedAd, but false once the playlist tail is back to live content:
+ * Twitch keeps the ad DATERANGE in the playlist long after the break ends.
+ * Live segments are titled "live"; ad segments carry the ad source (e.g. "Amazon|...").
+ */
+export function hasActiveStitchedAd(m3u8Text: string, liveTailSegments = 3): boolean {
+  if (!hasStitchedAd(m3u8Text)) {
+    return false;
+  }
+  const titles = m3u8Text
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith('#EXTINF'))
+    .map((line) => line.slice(line.indexOf(',') + 1).trim().toLowerCase());
+  if (titles.length < liveTailSegments) {
+    return true;
+  }
+  return !titles.slice(-liveTailSegments).every((title) => title === 'live');
+}

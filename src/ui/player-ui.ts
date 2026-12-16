@@ -41,7 +41,7 @@ export interface PlayerUICallbacks {
 }
 
 type PopoverKind = 'quality' | 'gear';
-type GearPanelView = 'main' | 'speed' | 'profile' | 'audio' | 'chat';
+type GearPanelView = 'main' | 'speed' | 'profile' | 'audio' | 'chat' | 'quality';
 
 const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 const BUFFER_PROFILE_ORDER: BufferProfile[] = ['ultra-low', 'balanced', 'smooth'];
@@ -173,6 +173,8 @@ export class PlayerUI {
   private readonly gearBtn: HTMLButtonElement;
   private readonly gearPopover: HTMLDivElement;
   private gearView: GearPanelView = 'main';
+  /** Web App only: the extension never enables it, so its UI is unchanged. */
+  private webMode = false;
 
   private readonly pipBtn: HTMLButtonElement;
   private readonly theaterBtn: HTMLButtonElement;
@@ -181,6 +183,9 @@ export class PlayerUI {
 
   private readonly statsPanelEl: HTMLDivElement;
   private readonly adSwapToastEl: HTMLDivElement;
+  private readonly adSwapCountdownEl: HTMLSpanElement;
+  private adSwapEndsAtMs: number | null = null;
+  private adSwapCountdownTimer: ReturnType<typeof setInterval> | null = null;
   private readonly statsValueEls: {
     mode: HTMLSpanElement;
     buffer: HTMLSpanElement;
@@ -369,7 +374,9 @@ export class PlayerUI {
     adSwapDotEl.className = 'btp-adswap-dot';
     const adSwapTextEl = document.createElement('span');
     adSwapTextEl.textContent = 'Ad-Swap attivo · Sostituzione pubblicità';
-    this.adSwapToastEl.append(adSwapDotEl, adSwapTextEl);
+    this.adSwapCountdownEl = document.createElement('span');
+    this.adSwapCountdownEl.className = 'btp-adswap-countdown';
+    this.adSwapToastEl.append(adSwapDotEl, adSwapTextEl, this.adSwapCountdownEl);
 
     // Bottom controls bar
     this.controlsBarEl = document.createElement('div');
@@ -982,13 +989,22 @@ export class PlayerUI {
     this.resetIdleTimer();
   }
 
+  /** Enables Web App-only UI (quality entry in the gear menu). */
+  public enableWebMode(): void {
+    this.webMode = true;
+    this.rootEl.classList.add('btp-web');
+  }
+
   private renderQualityMenu(): void {
     this.qualityPopover.replaceChildren();
     const title = document.createElement('div');
     title.className = 'btp-popover-title';
     title.textContent = 'Qualità';
     this.qualityPopover.appendChild(title);
+    this.appendQualityItems(this.qualityPopover);
+  }
 
+  private appendQualityItems(container: HTMLElement): void {
     const createQualityItem = (label: string, levelIndex: number, detail?: string): void => {
       const item = document.createElement('button');
       item.type = 'button';
@@ -1018,7 +1034,7 @@ export class PlayerUI {
         this.callbacks.onQualityChange(levelIndex);
       });
 
-      this.qualityPopover.appendChild(item);
+      container.appendChild(item);
     };
 
     createQualityItem('Auto', -1);
@@ -1072,6 +1088,11 @@ export class PlayerUI {
       this.renderGearChatSubmenu();
       return;
     }
+    if (this.gearView === 'quality') {
+      this.gearPopover.appendChild(this.createGearHeader('Qualità', true));
+      this.appendQualityItems(this.gearPopover);
+      return;
+    }
 
     this.gearPopover.appendChild(this.createGearHeader('Impostazioni', false));
 
@@ -1123,6 +1144,15 @@ export class PlayerUI {
 
     const chatSummary = CHAT_STYLE_LABELS[this.settings.chatOverlayStyle].label;
     const profileSummary = BUFFER_PROFILES[this.settings.bufferProfile].label;
+
+    if (this.webMode) {
+      this.gearPopover.appendChild(
+        makeNavRow(ICON_PATHS.quality, 'Qualità', this.qualityBtnLabel.textContent ?? '', false, () => {
+          this.gearView = 'quality';
+          this.renderGearPopover();
+        })
+      );
+    }
 
     this.gearPopover.append(
       makeNavRow(
@@ -1766,6 +1796,37 @@ export class PlayerUI {
       return;
     }
     this.adSwapToastEl.classList.toggle('btp-visible', active);
+    if (!active) {
+      this.setAdSwapEndsAt(null);
+    }
+  }
+
+  /** Web App only: shows a countdown to the end of the current ad break. */
+  public setAdSwapEndsAt(endsAtMs: number | null): void {
+    if (this.destroyed) {
+      return;
+    }
+    // A pod's later ads can only extend the break.
+    this.adSwapEndsAtMs =
+      endsAtMs === null ? null : Math.max(endsAtMs, this.adSwapEndsAtMs ?? 0);
+    this.renderAdSwapCountdown();
+    if (this.adSwapEndsAtMs !== null && this.adSwapCountdownTimer === null) {
+      this.adSwapCountdownTimer = setInterval(() => this.renderAdSwapCountdown(), 500);
+    } else if (this.adSwapEndsAtMs === null && this.adSwapCountdownTimer !== null) {
+      clearInterval(this.adSwapCountdownTimer);
+      this.adSwapCountdownTimer = null;
+    }
+  }
+
+  private renderAdSwapCountdown(): void {
+    const end = this.adSwapEndsAtMs;
+    if (end === null) {
+      this.adSwapCountdownEl.textContent = '';
+      return;
+    }
+    const secs = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+    this.adSwapCountdownEl.textContent =
+      secs > 0 ? `· fine tra ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}` : '· in chiusura';
   }
 
   /**
@@ -1912,6 +1973,10 @@ export class PlayerUI {
    * Cleans up all listeners, timers, child components, and Shadow DOM content.
    */
   public destroy(): void {
+    if (this.adSwapCountdownTimer !== null) {
+      clearInterval(this.adSwapCountdownTimer);
+      this.adSwapCountdownTimer = null;
+    }
     if (this.destroyed) {
       return;
     }

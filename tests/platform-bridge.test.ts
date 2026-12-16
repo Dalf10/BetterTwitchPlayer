@@ -299,19 +299,19 @@ describe('platform bridge', () => {
 
     it('proxies blocked Twitch and CloudFront HTTPS origins on the Web App while preserving CORS-enabled and special URLs', () => {
       const live = 'https://use11.playlist.ttvnw.net/v1/playlist/abc?sig=a%2Bb&part=2';
-      expect(toProxiedMediaUrl(live)).toBe('/api/hls-proxy?url=' + encodeURIComponent(live));
+      expect(toProxiedMediaUrl(live)).toBe('https://btp-hls-proxy.bettertwitchplayer.workers.dev?url=' + encodeURIComponent(live));
       const usherUrl = 'https://usher.ttvnw.net/api/channel/hls/streamer.m3u8?sig=abc&token=%7B%7D';
       const hlsEdgeUrl = 'https://video-weaver.fra02.hls.ttvnw.net/v1/playlist/1080p.m3u8';
       const cloudfrontUrl = 'https://d2nvs31859zcd8.cloudfront.net/abc/chunked/index-dvr.m3u8';
 
       expect(toProxiedMediaUrl(usherUrl)).toBe(
-        `/api/hls-proxy?url=${encodeURIComponent(usherUrl)}`
+        `https://btp-hls-proxy.bettertwitchplayer.workers.dev?url=${encodeURIComponent(usherUrl)}`
       );
       expect(toProxiedMediaUrl(hlsEdgeUrl)).toBe(
-        `/api/hls-proxy?url=${encodeURIComponent(hlsEdgeUrl)}`
+        `https://btp-hls-proxy.bettertwitchplayer.workers.dev?url=${encodeURIComponent(hlsEdgeUrl)}`
       );
       expect(toProxiedMediaUrl(cloudfrontUrl)).toBe(
-        `/api/hls-proxy?url=${encodeURIComponent(cloudfrontUrl)}`
+        `https://btp-hls-proxy.bettertwitchplayer.workers.dev?url=${encodeURIComponent(cloudfrontUrl)}`
       );
 
       const passthroughUrls = [
@@ -340,7 +340,7 @@ describe('platform bridge', () => {
         scrubber.prewarm(0);
         vi.advanceTimersByTime(0);
         expect(load.mock.calls[0]?.[0]).toMatchObject({
-          url: '/api/hls-proxy?url=' + encodeURIComponent(url),
+          url: 'https://btp-hls-proxy.bettertwitchplayer.workers.dev?url=' + encodeURIComponent(url),
         });
       } finally {
         scrubber.destroy();
@@ -451,7 +451,7 @@ describe('platform bridge', () => {
 
       expect(loadSpy).toHaveBeenCalled();
       expect(seenContexts[0].requestedUrl).toBe(
-        `/api/hls-proxy?url=${encodeURIComponent(vodPlaylistUrl)}`
+        `https://btp-hls-proxy.bettertwitchplayer.workers.dev?url=${encodeURIComponent(vodPlaylistUrl)}`
       );
 
       // Verify VOD playlist loader restores original URL on response & context
@@ -490,7 +490,7 @@ describe('platform bridge', () => {
         }
       );
       expect(seenContexts[seenContexts.length - 1].requestedUrl).toBe(
-        `/api/hls-proxy?url=${encodeURIComponent(vodSegUrl)}`
+        `https://btp-hls-proxy.bettertwitchplayer.workers.dev?url=${encodeURIComponent(vodSegUrl)}`
       );
       expect(fragCallbackRes).toEqual({
         url: vodSegUrl,

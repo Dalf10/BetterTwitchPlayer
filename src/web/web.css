@@ -2801,3 +2801,18 @@ body:is(.btp-web-theater,.btp-web-fullscreen) #btp-player-mount {--player-top:en
     background:radial-gradient(circle,var(--tint),transparent 80%),repeating-linear-gradient(130deg,#ffffff06 0 1px,transparent 1px 9px),#101019}
   .search-offline img {width:28%;border-radius:50%;filter:saturate(.55);box-shadow:0 0 24px var(--tint)}
 }
+
+/* Theater: chat beside the player (below it on portrait phones), hideable */
+body.btp-web-theater:not(.btp-web-fullscreen) #conversation:not([hidden]) {display:flex}
+body.btp-web-theater:not(.btp-web-fullscreen) #conversation header {display:flex}
+body.btp-web-theater:not(.btp-web-fullscreen) #hide-chat {display:inline-grid;place-items:center}
+#theater-chat-btn {display:none}
+body.btp-web-theater:not(.btp-web-fullscreen) .btp-main:has(#conversation[hidden]) #theater-chat-btn {
+  display:inline-flex;align-items:center;gap:6px;position:absolute;top:calc(12px + env(safe-area-inset-top));left:12px;z-index:20;
+  height:34px;padding:0 12px;border-radius:999px;border:1px solid #ffffff26;background:#0e0e10d6;color:#fff;font-weight:650;cursor:pointer}
+@media not ((max-width:900px) and (orientation:portrait)) {
+  body.btp-web-theater:not(.btp-web-fullscreen) .btp-main {flex-direction:row;align-items:stretch;height:100dvh;gap:0}
+  body.btp-web-theater:not(.btp-web-fullscreen) #btp-stage {flex:1;min-width:0;width:auto}
+  body.btp-web-theater:not(.btp-web-fullscreen) #conversation:not([hidden]) {
+    width:clamp(260px,24vw,360px);flex:none;height:100dvh;margin:0;border-radius:0;order:0}
+}

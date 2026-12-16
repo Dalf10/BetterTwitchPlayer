@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS, TWITCH_GQL_ENDPOINT } from '../src/shared/constants';
 import {
   BACKUP_PLAYER_TYPES,
+  getStitchedAdEndMs,
+  hasActiveStitchedAd,
   hasStitchedAd,
   pickBestVariantUrl,
 } from '../src/player/ad-swap';
@@ -995,5 +997,34 @@ describe('HlsDvrEngine standalone VOD & adSwap stats', () => {
 
     mockBaseLoadImpl = null;
     engine.destroy();
+  });
+});
+
+describe('stitched ad end detection (Web App)', () => {
+  const ad = (start: string, dur: string, pos: string, filled: string) =>
+    `#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="${start}",DURATION=${dur},X-TV-TWITCH-AD-POD-POSITION="${pos}",X-TV-TWITCH-AD-POD-FILLED-DURATION="${filled}"`;
+  const seg = (title: string) => `#EXTINF:2.000,${title}\nhttps://x/seg.ts`;
+
+  it('uses the pod filled duration from the first ad', () => {
+    const text = ['#EXTM3U', ad('2026-12-16T15:58:07.020Z', '30.235', '0', '90')].join('\n');
+    expect(getStitchedAdEndMs(text)).toBe(Date.parse('2026-12-16T15:58:07.020Z') + 90_000);
+  });
+
+  it('uses the latest ad end when it exceeds the pod estimate', () => {
+    const text = [ad('2026-12-16T15:58:07.020Z', '30', '0', '30'), ad('2026-12-16T15:58:37.020Z', '15', '1', '30')].join('\n');
+    expect(getStitchedAdEndMs(text)).toBe(Date.parse('2026-12-16T15:58:52.020Z'));
+  });
+
+  it('returns null without stitched ad markers', () => {
+    expect(getStitchedAdEndMs('#EXTM3U\n#EXTINF:2.000,live')).toBeNull();
+  });
+
+  it('treats the ad as over once the playlist tail is back to live segments', () => {
+    const marker = ad('2026-12-16T15:58:07.020Z', '30', '0', '30');
+    const during = [marker, seg('Amazon|1'), seg('Amazon|1'), seg('live'), seg('Amazon|1')].join('\n');
+    const after = [marker, seg('Amazon|1'), seg('live'), seg('live'), seg('live')].join('\n');
+    expect(hasActiveStitchedAd(during)).toBe(true);
+    expect(hasActiveStitchedAd(after)).toBe(false);
+    expect(hasStitchedAd(after)).toBe(true);
   });
 });

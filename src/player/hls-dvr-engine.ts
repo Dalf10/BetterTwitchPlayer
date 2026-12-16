@@ -37,7 +37,7 @@ import type {
   VodStreamInfo,
 } from '../shared/types';
 import type { BackupLivePlaylistResult } from '../background/twitch-api';
-import { hasStitchedAd } from './ad-swap';
+import { getStitchedAdEndMs, hasActiveStitchedAd, hasStitchedAd } from './ad-swap';
 import { prepareUltraLowStart } from './ultra-low-start';
 import { DvrRingBuffer, type SegmentEntry } from './dvr-ring-buffer';
 import {
@@ -52,6 +52,7 @@ export type EngineEvent =
   | 'levelSwitched'
   | 'modeChanged'
   | 'adSwap'
+  | 'adSwapEnd'
   | 'loading'
   | 'error'
   | 'timeline';
@@ -598,6 +599,8 @@ export class HlsDvrEngine {
   private adSwapActive = false;
   private adSwapRecoveryCount = 0;
   private lastAdSwapAtMs = 0;
+  /** Web App only: the extension never enables it, so its behavior is unchanged. */
+  private webMode = false;
   private backupVariantUrl: string | null = null;
   private backupFetchPromise: Promise<BackupLivePlaylistResult | null> | null = null;
   private authToken?: string;
@@ -664,6 +667,24 @@ export class HlsDvrEngine {
     this.emitTimeline();
   };
   private readonly onVideoEnded = () => this.handleVideoEnded();
+
+  /** Web App only: a network failure is transient, so try the level again later. */
+  private scheduleLevelRetry(levelIdx: number): void {
+    setTimeout(() => {
+      if (this.destroyed || !this.failedLevelIndices.delete(levelIdx)) {
+        return;
+      }
+      if (this.hls && this.mode === 'live' && !this.settings.autoQuality) {
+        this.desiredLevelIndex = -1;
+        this.applyPreferredQuality(this.hls.levels.length);
+      }
+    }, 60_000);
+  }
+
+  /** Enables Web App-only behaviors (ad end detection, countdown events). */
+  enableWebMode(): void {
+    this.webMode = true;
+  }
 
   constructor(video: HTMLVideoElement, settings: PlayerSettings) {
     this.video = video;
@@ -1519,6 +1540,14 @@ export class HlsDvrEngine {
       hls.on(Hls.Events.BUFFER_APPENDED, this.initialStart.check);
     }
 
+    if (this.webMode) {
+      // Count consecutive failures only: a few network errors spread over hours
+      // must not ban the preferred quality for the whole session.
+      hls.on(Hls.Events.FRAG_LOADED, () => {
+        this.networkRetryCount = 0;
+      });
+    }
+
     hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
       if (this.destroyed || this.hls !== hls) {
         return;
@@ -1681,7 +1710,10 @@ export class HlsDvrEngine {
 
           if (engine.mode === 'live' && isMediaPlaylist) {
             const playlistText = response.data as string;
-            if (engine.settings.adSwapEnabled && hasStitchedAd(playlistText)) {
+            const adInPlaylist = engine.webMode
+              ? hasActiveStitchedAd(playlistText)
+              : hasStitchedAd(playlistText);
+            if (engine.settings.adSwapEnabled && adInPlaylist) {
               void engine.resolveBackupPlaylist().then((clean) => {
                 if (this.localAborted || this.localDestroyed || engine.destroyed) {
                   return;
@@ -1689,6 +1721,9 @@ export class HlsDvrEngine {
                 if (clean) {
                   engine.lastAdSwapAtMs = Date.now();
                   engine.setAdSwapActive(true);
+                  if (engine.webMode) {
+                    engine.emit('adSwapEnd', getStitchedAdEndMs(playlistText));
+                  }
                 } else {
                   engine.setAdSwapActive(false);
                 }
@@ -2436,6 +2471,9 @@ export class HlsDvrEngine {
       this.mode !== 'local-dvr'
     ) {
       this.failedLevelIndices.add(failedLevelIdx);
+      if (this.webMode && !isCodecError && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+        this.scheduleLevelRetry(failedLevelIdx);
+      }
       const fallbackIdx = pickFallbackQualityLevel(
         hls.levels,
         this.failedLevelIndices

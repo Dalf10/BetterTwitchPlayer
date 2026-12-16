@@ -691,6 +691,15 @@ export const PLAYER_STYLES = `
   transform: translateY(0);
 }
 
+.btp-adswap-countdown {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+.btp-adswap-countdown:empty {
+  display: none;
+}
+
 .btp-adswap-dot {
   width: 7px;
   height: 7px;

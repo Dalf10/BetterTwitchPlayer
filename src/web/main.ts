@@ -612,6 +612,14 @@ class BetterTwitchWebApp {
     toggle.className = 'btp-info-btn';
     toggle.id = 'toggle-chat';
     byId('hide-chat').onclick = () => { chat.hidden = true; };
+    // Theater hides the stream info bar, so reopening the chat needs its own button.
+    const theaterChat = button('Chat', () => {
+      chat.hidden = false;
+      byId('messages').scrollTop = byId('messages').scrollHeight;
+    });
+    theaterChat.id = 'theater-chat-btn';
+    theaterChat.setAttribute('aria-label', 'Mostra chat');
+    byId('btp-stage').append(theaterChat);
     document.querySelector('.btp-stream-info-actions')!.prepend(toggle);
     const mini = button('', () => this.navigateToRoute({kind:'none'}));
     mini.className = 'btp-info-btn';
@@ -2874,6 +2882,8 @@ class BetterTwitchWebApp {
     });
 
     const engine = new HlsDvrEngine(videoElement, this.settings);
+    engine.enableWebMode();
+    ui.enableWebMode();
     engine.setStreamContext(undefined, supportedCodecs);
 
     const chatHistory = new ChatHistorySync({
@@ -3066,6 +3076,9 @@ class BetterTwitchWebApp {
       }),
       engine.on('adSwap', (active) => {
         ui.setAdSwapActive(Boolean(active));
+      }),
+      engine.on('adSwapEnd', (endsAtMs) => {
+        ui.setAdSwapEndsAt(typeof endsAtMs === 'number' ? endsAtMs : null);
       }),
     ];
 

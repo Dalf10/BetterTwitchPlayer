@@ -11,12 +11,12 @@ interface BridgeStorageEventDetail {
 
 /**
  * Rewrites Twitch / CloudFront HLS URLs lacking CORS headers through the HLS proxy
- * (Cloudflare Worker set by HLS_PROXY_URL at build time, Vercel `/api/hls-proxy` as fallback)
+ * (Cloudflare Worker; HLS_PROXY_URL at build time overrides the default)
  * when running in the standalone Web App, while leaving Chrome extension requests untouched.
  */
 declare const __HLS_PROXY_URL__: string | undefined;
 const HLS_PROXY_URL =
-  typeof __HLS_PROXY_URL__ === 'string' && __HLS_PROXY_URL__ ? __HLS_PROXY_URL__ : '/api/hls-proxy';
+  typeof __HLS_PROXY_URL__ === 'string' && __HLS_PROXY_URL__ ? __HLS_PROXY_URL__ : 'https://btp-hls-proxy.bettertwitchplayer.workers.dev';
 
 export function toProxiedMediaUrl(url: string): string {
   if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
