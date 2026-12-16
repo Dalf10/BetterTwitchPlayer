@@ -44,8 +44,14 @@ export const PLAYER_STYLES = `
 }
 
 .btp-root.btp-fullscreen {
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
+}
+
+.btp-root.btp-fullscreen .btp-controls-bar {
+  padding-left: max(14px, env(safe-area-inset-left));
+  padding-right: max(14px, env(safe-area-inset-right));
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
 }
 
 .btp-root.btp-idle {
@@ -1473,6 +1479,33 @@ export const PLAYER_STYLES = `
   }
   .btp-text-btn .btp-btn-label {
     display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .btp-controls-bar {
+    padding: 20px 8px 8px;
+    gap: 6px;
+  }
+  .btp-controls-left,
+  .btp-controls-right {
+    gap: 2px;
+  }
+  .btp-volume-slider {
+    display: none;
+  }
+  .btp-icon-btn {
+    width: 30px;
+    height: 30px;
+  }
+  .btp-seek-btn {
+    padding: 0 5px;
+    font-size: 10.5px;
+  }
+  .btp-live-pill {
+    height: 24px;
+    padding: 0 8px;
+    font-size: 10.5px;
   }
 }
 `;

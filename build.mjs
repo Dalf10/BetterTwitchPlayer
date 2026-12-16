@@ -4,61 +4,13 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 
 const rootDir = process.cwd();
-const distDir = path.join(rootDir, 'dist');
-const iconsDir = path.join(distDir, 'icons');
+const args = new Set(process.argv.slice(2));
+const buildAll = args.has('--all');
+const buildWebOnly = args.has('--web') && !buildAll;
+const shouldBuildExtension = buildAll || !buildWebOnly;
+const shouldBuildWeb = buildAll || buildWebOnly;
 
-fs.rmSync(distDir, { recursive: true, force: true });
-fs.mkdirSync(iconsDir, { recursive: true });
-
-// Build extension entry points as self-contained IIFE bundles for MV3 compatibility
-await Promise.all([
-  esbuild.build({
-    entryPoints: [path.join(rootDir, 'src/background/index.ts')],
-    outfile: path.join(distDir, 'background.js'),
-    bundle: true,
-    format: 'iife',
-    platform: 'browser',
-    target: 'chrome116',
-    minify: true,
-    sourcemap: false,
-  }),
-  esbuild.build({
-    entryPoints: [path.join(rootDir, 'src/content/index.ts')],
-    outfile: path.join(distDir, 'content.js'),
-    bundle: true,
-    format: 'iife',
-    platform: 'browser',
-    target: 'chrome116',
-    minify: true,
-    sourcemap: false,
-  }),
-  esbuild.build({
-    entryPoints: [path.join(rootDir, 'src/popup/popup.ts')],
-    outfile: path.join(distDir, 'popup.js'),
-    bundle: true,
-    format: 'iife',
-    platform: 'browser',
-    target: 'chrome116',
-    minify: true,
-    sourcemap: false,
-  }),
-]);
-
-// Copy static manifest & popup assets
-fs.copyFileSync(
-  path.join(rootDir, 'public/manifest.json'),
-  path.join(distDir, 'manifest.json')
-);
-fs.copyFileSync(
-  path.join(rootDir, 'src/popup/popup.html'),
-  path.join(distDir, 'popup.html')
-);
-fs.copyFileSync(
-  path.join(rootDir, 'src/popup/popup.css'),
-  path.join(distDir, 'popup.css')
-);
-
-// Pure Node PNG generator for valid extension icons (purple #9147ff badge + white play/rewind glyph)
+// Pure Node PNG generator for valid extension & PWA icons (purple #9147ff badge + white play/rewind glyph)
 function crc32(buf) {
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i++) {
@@ -152,8 +104,101 @@ function createIconPng(size) {
   ]);
 }
 
-for (const size of [16, 48, 128]) {
-  fs.writeFileSync(path.join(iconsDir, `icon${size}.png`), createIconPng(size));
+async function buildExtension() {
+  const distDir = path.join(rootDir, 'dist');
+  const iconsDir = path.join(distDir, 'icons');
+
+  fs.rmSync(distDir, { recursive: true, force: true });
+  fs.mkdirSync(iconsDir, { recursive: true });
+
+  // Build extension entry points as self-contained IIFE bundles for MV3 compatibility
+  await Promise.all([
+    esbuild.build({
+      entryPoints: [path.join(rootDir, 'src/background/index.ts')],
+      outfile: path.join(distDir, 'background.js'),
+      bundle: true,
+      format: 'iife',
+      platform: 'browser',
+      target: 'chrome116',
+      minify: true,
+      sourcemap: false,
+    }),
+    esbuild.build({
+      entryPoints: [path.join(rootDir, 'src/content/index.ts')],
+      outfile: path.join(distDir, 'content.js'),
+      bundle: true,
+      format: 'iife',
+      platform: 'browser',
+      target: 'chrome116',
+      minify: true,
+      sourcemap: false,
+    }),
+    esbuild.build({
+      entryPoints: [path.join(rootDir, 'src/popup/popup.ts')],
+      outfile: path.join(distDir, 'popup.js'),
+      bundle: true,
+      format: 'iife',
+      platform: 'browser',
+      target: 'chrome116',
+      minify: true,
+      sourcemap: false,
+    }),
+  ]);
+
+  // Copy static manifest & popup assets
+  fs.copyFileSync(
+    path.join(rootDir, 'public/manifest.json'),
+    path.join(distDir, 'manifest.json')
+  );
+  fs.copyFileSync(
+    path.join(rootDir, 'src/popup/popup.html'),
+    path.join(distDir, 'popup.html')
+  );
+  fs.copyFileSync(
+    path.join(rootDir, 'src/popup/popup.css'),
+    path.join(distDir, 'popup.css')
+  );
+
+  for (const size of [16, 48, 128]) {
+    fs.writeFileSync(path.join(iconsDir, `icon${size}.png`), createIconPng(size));
+  }
+
+  console.log('Built Better Twitch Player extension to dist/');
 }
 
-console.log('Built Better Twitch Player to dist/');
+async function buildWebApp() {
+  const distWebDir = path.join(rootDir, 'dist-web');
+  const webIconsDir = path.join(distWebDir, 'icons');
+  const webSrcDir = path.join(rootDir, 'src/web');
+
+  fs.rmSync(distWebDir, { recursive: true, force: true });
+  fs.mkdirSync(webIconsDir, { recursive: true });
+
+  await esbuild.build({
+    entryPoints: [path.join(webSrcDir, 'main.ts')],
+    outfile: path.join(distWebDir, 'app.js'),
+    bundle: true,
+    format: 'iife',
+    platform: 'browser',
+    target: 'es2022',
+    minify: true,
+    sourcemap: false,
+  });
+
+  for (const asset of ['index.html', 'web.css', 'manifest.webmanifest', 'sw.js']) {
+    fs.copyFileSync(path.join(webSrcDir, asset), path.join(distWebDir, asset));
+  }
+
+  fs.writeFileSync(path.join(webIconsDir, 'icon192.png'), createIconPng(192));
+  fs.writeFileSync(path.join(webIconsDir, 'icon512.png'), createIconPng(512));
+  fs.writeFileSync(path.join(webIconsDir, 'apple-touch-icon.png'), createIconPng(180));
+
+  console.log('Built Better Twitch Player Web App (PWA) to dist-web/');
+}
+
+if (shouldBuildExtension) {
+  await buildExtension();
+}
+if (shouldBuildWeb) {
+  await buildWebApp();
+}

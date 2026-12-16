@@ -1,0 +1,271 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  onStorageChanged,
+  sendBackgroundRequest,
+  storageGet,
+  storageSet,
+} from '../src/platform/bridge';
+import { HlsDvrEngine } from '../src/player/hls-dvr-engine';
+import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from '../src/shared/constants';
+import {
+  loadSettings,
+  onSettingsChanged,
+  saveSettings,
+} from '../src/shared/settings';
+import {
+  loadVodProgressRecord,
+  saveVodProgress,
+} from '../src/shared/vod-progress';
+
+describe('platform bridge', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  describe('sendBackgroundRequest', () => {
+    it('routes through chrome.runtime.sendMessage when available and handles lastError', async () => {
+      const sendMessage = vi.fn((_req, cb) => {
+        cb({ ok: true, data: { channel: 'xqc', isLive: true } });
+      });
+      const runtime = { sendMessage, lastError: undefined as { message?: string } | undefined };
+      vi.stubGlobal('chrome', { runtime });
+
+      const okRes = await sendBackgroundRequest<{ channel: string; isLive: boolean }>({
+        type: 'FETCH_LIVE_STREAM',
+        channel: 'xqc',
+      });
+      expect(okRes).toEqual({ ok: true, data: { channel: 'xqc', isLive: true } });
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+
+      sendMessage.mockImplementationOnce((_req, cb) => {
+        runtime.lastError = { message: 'Service worker inactive' };
+        cb(undefined);
+        runtime.lastError = undefined;
+      });
+      const errRes = await sendBackgroundRequest({
+        type: 'FETCH_TEXT',
+        url: 'https://example.com',
+      });
+      expect(errRes).toEqual({ ok: false, error: 'Service worker inactive' });
+
+      sendMessage.mockImplementationOnce((_req, cb) => {
+        runtime.lastError = {};
+        cb(undefined);
+        runtime.lastError = undefined;
+      });
+      const fallbackErrRes = await sendBackgroundRequest({
+        type: 'FETCH_TEXT',
+        url: 'https://example.com',
+      });
+      expect(fallbackErrRes).toEqual({ ok: false, error: 'Runtime error' });
+    });
+
+    it('falls back to POST /api/rpc in Web App mode and handles HTTP errors cleanly', async () => {
+      const fetchMock = vi.fn(async () =>
+        new Response(JSON.stringify({ ok: true, data: 'hello' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const okRes = await sendBackgroundRequest<string>({
+        type: 'FETCH_TEXT',
+        url: 'https://cdn.example.com/a.m3u8',
+      });
+      expect(okRes).toEqual({ ok: true, data: 'hello' });
+      expect(fetchMock).toHaveBeenCalledWith('/api/rpc', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'FETCH_TEXT',
+          url: 'https://cdn.example.com/a.m3u8',
+        }),
+      });
+
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: false, error: 'Upstream timeout' }), {
+          status: 502,
+          statusText: 'Bad Gateway',
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+      const httpJsonErr = await sendBackgroundRequest({
+        type: 'FETCH_7TV_EMOTES',
+      });
+      expect(httpJsonErr).toEqual({ ok: false, error: 'Upstream timeout' });
+
+      fetchMock.mockResolvedValueOnce(
+        new Response('', { status: 500, statusText: 'Internal Server Error' })
+      );
+      const httpEmptyErr = await sendBackgroundRequest({
+        type: 'FETCH_7TV_EMOTES',
+      });
+      expect(httpEmptyErr).toEqual({
+        ok: false,
+        error: 'HTTP 500 Internal Server Error',
+      });
+
+      fetchMock.mockRejectedValueOnce(new Error('Network offline'));
+      const netErr = await sendBackgroundRequest({
+        type: 'FETCH_7TV_EMOTES',
+      });
+      expect(netErr).toEqual({ ok: false, error: 'Network offline' });
+    });
+  });
+
+  describe('storageGet, storageSet, onStorageChanged', () => {
+    it('uses localStorage and custom + storage events in Web App mode', async () => {
+      const cb = vi.fn();
+      const unsub = onStorageChanged('test_key', cb);
+
+      await storageSet('test_key', { count: 42 });
+      expect(await storageGet<{ count: number }>('test_key')).toEqual({
+        count: 42,
+      });
+      expect(cb).toHaveBeenCalledTimes(1);
+      expect(cb).toHaveBeenLastCalledWith({ count: 42 });
+
+      // Cross-tab update via window 'storage' event
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: 'test_key',
+          newValue: JSON.stringify({ count: 99 }),
+        })
+      );
+      expect(cb).toHaveBeenCalledTimes(2);
+      expect(cb).toHaveBeenLastCalledWith({ count: 99 });
+
+      // Unrelated key is ignored
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: 'other_key',
+          newValue: JSON.stringify({ count: 1 }),
+        })
+      );
+      expect(cb).toHaveBeenCalledTimes(2);
+
+      // Malformed JSON in localStorage returns undefined safely
+      localStorage.setItem('bad_json', '{not-json');
+      expect(await storageGet('bad_json')).toBeUndefined();
+
+      unsub();
+      await storageSet('test_key', { count: 100 });
+      expect(cb).toHaveBeenCalledTimes(2);
+    });
+
+    it('uses chrome.storage.sync ?? local and chrome.storage.onChanged in Chrome mode', async () => {
+      const syncStore: Record<string, unknown> = {};
+      const localStore: Record<string, unknown> = {};
+      const changeListeners = new Set<
+        (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => void
+      >();
+
+      const makeArea = (store: Record<string, unknown>, areaName: string) => ({
+        get: vi.fn((keys: string | string[], cb: (items: Record<string, unknown>) => void) => {
+          const list = Array.isArray(keys) ? keys : [keys];
+          const res: Record<string, unknown> = {};
+          for (const k of list) {
+            if (k in store) res[k] = store[k];
+          }
+          cb(res);
+        }),
+        set: vi.fn((items: Record<string, unknown>, cb?: () => void) => {
+          const changes: Record<string, chrome.storage.StorageChange> = {};
+          for (const [k, v] of Object.entries(items)) {
+            changes[k] = { oldValue: store[k], newValue: v };
+            store[k] = v;
+          }
+          cb?.();
+          for (const fn of changeListeners) {
+            fn(changes, areaName);
+          }
+        }),
+      });
+
+      const syncArea = makeArea(syncStore, 'sync');
+      const localArea = makeArea(localStore, 'local');
+
+      vi.stubGlobal('chrome', {
+        runtime: { lastError: undefined },
+        storage: {
+          sync: syncArea,
+          local: localArea,
+          onChanged: {
+            addListener: vi.fn((fn) => changeListeners.add(fn)),
+            removeListener: vi.fn((fn) => changeListeners.delete(fn)),
+          },
+        },
+      });
+
+      const onChange = vi.fn();
+      const unsub = onStorageChanged(SETTINGS_STORAGE_KEY, onChange);
+
+      await saveSettings({ volume: 0.42, showStats: true });
+      expect(syncArea.set).toHaveBeenCalledTimes(1);
+      expect(localArea.set).not.toHaveBeenCalled();
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect((await loadSettings()).volume).toBe(0.42);
+      expect(localStorage.getItem(SETTINGS_STORAGE_KEY)).toBeNull();
+
+      // Explicit 'local' area used by vod-progress
+      saveVodProgress('vod-chrome', 120, 3600);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(localArea.set).toHaveBeenCalled();
+      expect(syncArea.set).toHaveBeenCalledTimes(1);
+      expect((await loadVodProgressRecord('vod-chrome'))?.seconds).toBe(120);
+
+      unsub();
+    });
+
+    it('persists and broadcasts settings in Web App mode via localStorage', async () => {
+      const listener = vi.fn();
+      const unsub = onSettingsChanged(listener);
+
+      const saved = await saveSettings({
+        bufferProfile: 'ultra-low',
+        volumeBoost: 1.5,
+      });
+      expect(saved.bufferProfile).toBe('ultra-low');
+      expect(saved.volumeBoost).toBe(1.5);
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(listener.mock.calls[0][0].bufferProfile).toBe('ultra-low');
+
+      const loaded = await loadSettings();
+      expect(loaded).toEqual({
+        ...DEFAULT_SETTINGS,
+        bufferProfile: 'ultra-low',
+        volumeBoost: 1.5,
+      });
+
+      unsub();
+    });
+  });
+
+  describe('HlsDvrEngine video setup for iOS Safari / ManagedMediaSource', () => {
+    it('sets playsInline=true on video and disableRemotePlayback=true only when ManagedMediaSource exists', () => {
+      const videoDesktop = document.createElement('video') as HTMLVideoElement & {
+        disableRemotePlayback?: boolean;
+      };
+      const desktopEngine = new HlsDvrEngine(videoDesktop, DEFAULT_SETTINGS);
+      expect(videoDesktop.playsInline).toBe(true);
+      expect(videoDesktop.disableRemotePlayback).not.toBe(true);
+      desktopEngine.destroy();
+
+      vi.stubGlobal('ManagedMediaSource', function MockManagedMediaSource() {});
+      const videoIos = document.createElement('video') as HTMLVideoElement & {
+        disableRemotePlayback?: boolean;
+      };
+      const iosEngine = new HlsDvrEngine(videoIos, DEFAULT_SETTINGS);
+      expect(videoIos.playsInline).toBe(true);
+      expect(videoIos.disableRemotePlayback).toBe(true);
+      iosEngine.destroy();
+    });
+  });
+});

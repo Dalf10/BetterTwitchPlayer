@@ -35,7 +35,8 @@ export interface PlayerUICallbacks {
   onPipToggle?: () => void;
   onSettingsPatch?: (partial: Partial<PlayerSettings>) => void;
   onTheaterToggle: () => void;
-  onRestoreNative: () => void;
+  onRestoreNative?: () => void;
+  onCssFullscreenChange?: (active: boolean) => void;
   onRetry: () => void;
 }
 
@@ -200,6 +201,8 @@ export class PlayerUI {
   private isPaused = false;
   private isStandaloneVod = false;
   private isPipActive = false;
+  private isCssFullscreen = false;
+  private touchOpenedIdleControls = false;
   private hasError = false;
   private isHoveringControls = false;
   private openPopover: PopoverKind | null = null;
@@ -314,13 +317,15 @@ export class PlayerUI {
     retryBtn.textContent = 'Riprova';
     retryBtn.addEventListener('click', () => this.callbacks.onRetry());
 
-    const errorRestoreBtn = document.createElement('button');
-    errorRestoreBtn.type = 'button';
-    errorRestoreBtn.className = 'btp-btn-secondary';
-    errorRestoreBtn.textContent = 'Player originale';
-    errorRestoreBtn.addEventListener('click', () => this.callbacks.onRestoreNative());
-
-    errorActions.append(retryBtn, errorRestoreBtn);
+    errorActions.appendChild(retryBtn);
+    if (typeof this.callbacks.onRestoreNative === 'function') {
+      const errorRestoreBtn = document.createElement('button');
+      errorRestoreBtn.type = 'button';
+      errorRestoreBtn.className = 'btp-btn-secondary';
+      errorRestoreBtn.textContent = 'Player originale';
+      errorRestoreBtn.addEventListener('click', () => this.callbacks.onRestoreNative?.());
+      errorActions.appendChild(errorRestoreBtn);
+    }
     errorCard.append(errorTitle, this.errorMessageEl, errorActions);
     this.errorOverlayEl.appendChild(errorCard);
 
@@ -578,6 +583,7 @@ export class PlayerUI {
   }
 
   private bindEvents(): void {
+    this.clickSurfaceEl.addEventListener('pointerdown', this.handleSurfacePointerDown);
     this.clickSurfaceEl.addEventListener('click', this.handleSurfaceClick);
     this.clickSurfaceEl.addEventListener('dblclick', this.handleSurfaceDoubleClick);
 
@@ -598,9 +604,20 @@ export class PlayerUI {
     window.addEventListener('keydown', this.handleKeyDown, true);
   }
 
+  private readonly handleSurfacePointerDown = (e: PointerEvent): void => {
+    this.touchOpenedIdleControls =
+      e.pointerType === 'touch' && this.rootEl.classList.contains('btp-idle');
+  };
+
   private readonly handleSurfaceClick = (): void => {
     if (this.openPopover !== null) {
       this.closePopovers();
+      this.touchOpenedIdleControls = false;
+      return;
+    }
+    if (this.touchOpenedIdleControls) {
+      this.touchOpenedIdleControls = false;
+      this.handleUserActivity();
       return;
     }
     this.callbacks.onTogglePlay();
@@ -661,21 +678,29 @@ export class PlayerUI {
     this.syncVolumeUI(this.videoEl.volume, this.videoEl.muted);
   };
 
-  private readonly handleFullscreenChange = (): void => {
+  private isNativeFullscreen(): boolean {
     const fsEl =
       document.fullscreenElement ??
       (document as Document & { webkitFullscreenElement?: Element | null })
         .webkitFullscreenElement ??
       null;
-    const isFs = Boolean(
+    return Boolean(
       fsEl && (fsEl === this.hostElement || fsEl.contains(this.hostElement))
     );
+  }
+
+  private syncFullscreenState(): void {
+    const isFs = this.isNativeFullscreen() || this.isCssFullscreen;
     this.rootEl.classList.toggle('btp-fullscreen', isFs);
     setSvgPath(
       this.fullscreenIcon,
       isFs ? ICON_PATHS.fullscreenExit : ICON_PATHS.fullscreenEnter
     );
     this.chatOverlay.setFullscreen(isFs || this.isPipActive);
+  }
+
+  private readonly handleFullscreenChange = (): void => {
+    this.syncFullscreenState();
   };
 
   private handlePipButtonClick(): void {
@@ -709,9 +734,16 @@ export class PlayerUI {
     }
 
     const key = e.key;
-    if (key === 'Escape' && this.openPopover !== null) {
-      this.closePopovers();
-      return;
+    if (key === 'Escape') {
+      if (this.openPopover !== null) {
+        this.closePopovers();
+        return;
+      }
+      if (this.isCssFullscreen) {
+        e.preventDefault();
+        this.setCssFullscreen(false);
+        return;
+      }
     }
 
     if (key === ' ' || e.code === 'Space' || key === 'k' || key === 'K') {
@@ -856,14 +888,72 @@ export class PlayerUI {
     this.callbacks.onStatsToggle(next);
   }
 
-  private toggleFullscreen(): void {
-    if (document.fullscreenElement) {
-      if (typeof document.exitFullscreen === 'function') {
-        void document.exitFullscreen().catch(() => {});
-      }
-    } else if (typeof this.hostElement.requestFullscreen === 'function') {
-      void this.hostElement.requestFullscreen().catch(() => {});
+  /**
+   * Toggles CSS fallback fullscreen mode (used when native Element.requestFullscreen is unavailable, e.g. iOS Safari).
+   */
+  public setCssFullscreen(active: boolean): void {
+    if (this.destroyed || this.isCssFullscreen === active) {
+      return;
     }
+    this.isCssFullscreen = active;
+    this.syncFullscreenState();
+    this.callbacks.onCssFullscreenChange?.(active);
+  }
+
+  public isCssFullscreenActive(): boolean {
+    return this.isCssFullscreen;
+  }
+
+  private toggleFullscreen(): void {
+    if (this.isCssFullscreen) {
+      this.setCssFullscreen(false);
+      return;
+    }
+
+    const docAny = document as Document & {
+      fullscreenEnabled?: boolean;
+      webkitFullscreenEnabled?: boolean;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+
+    if (this.isNativeFullscreen()) {
+      if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+        void Promise.resolve(document.exitFullscreen()).catch(() => {});
+      } else if (typeof docAny.webkitExitFullscreen === 'function') {
+        void Promise.resolve(docAny.webkitExitFullscreen()).catch(() => {});
+      }
+      return;
+    }
+
+    const hostAny = this.hostElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+
+    if (
+      docAny.fullscreenEnabled !== false &&
+      typeof this.hostElement.requestFullscreen === 'function'
+    ) {
+      void Promise.resolve(this.hostElement.requestFullscreen()).catch(() => {
+        if (!this.destroyed) {
+          this.setCssFullscreen(true);
+        }
+      });
+      return;
+    }
+
+    if (
+      docAny.webkitFullscreenEnabled !== false &&
+      typeof hostAny.webkitRequestFullscreen === 'function'
+    ) {
+      void Promise.resolve(hostAny.webkitRequestFullscreen()).catch(() => {
+        if (!this.destroyed) {
+          this.setCssFullscreen(true);
+        }
+      });
+      return;
+    }
+
+    this.setCssFullscreen(true);
   }
 
   private togglePopover(kind: PopoverKind): void {
@@ -1081,7 +1171,7 @@ export class PlayerUI {
     divider.className = 'btp-gear-divider';
     this.gearPopover.appendChild(divider);
 
-    this.gearPopover.append(
+    this.gearPopover.appendChild(
       makeNavRow(
         ICON_PATHS.stats,
         'Statistiche (S)',
@@ -1091,19 +1181,23 @@ export class PlayerUI {
           this.toggleStats();
         },
         false
-      ),
-      makeNavRow(
-        ICON_PATHS.restoreNative,
-        'Player originale',
-        '',
-        false,
-        () => {
-          this.closePopovers();
-          this.callbacks.onRestoreNative();
-        },
-        false
       )
     );
+    if (typeof this.callbacks.onRestoreNative === 'function') {
+      this.gearPopover.appendChild(
+        makeNavRow(
+          ICON_PATHS.restoreNative,
+          'Player originale',
+          '',
+          false,
+          () => {
+            this.closePopovers();
+            this.callbacks.onRestoreNative?.();
+          },
+          false
+        )
+      );
+    }
   }
 
   private renderGearSpeedSubmenu(): void {
@@ -1543,15 +1637,7 @@ export class PlayerUI {
     this.isPipActive = active;
     this.pipBtn.classList.toggle('btp-active', active);
     this.pipBannerEl.classList.toggle('btp-visible', active && showPlaceholder);
-    const fsEl =
-      document.fullscreenElement ??
-      (document as Document & { webkitFullscreenElement?: Element | null })
-        .webkitFullscreenElement ??
-      null;
-    const isFs = Boolean(
-      fsEl && (fsEl === this.hostElement || fsEl.contains(this.hostElement))
-    );
-    this.chatOverlay.setFullscreen(isFs || active);
+    this.syncFullscreenState();
   }
 
   private boundPipWindow: Window | null = null;
@@ -1830,6 +1916,10 @@ export class PlayerUI {
       return;
     }
     this.destroyed = true;
+    if (this.isCssFullscreen) {
+      this.isCssFullscreen = false;
+      this.callbacks.onCssFullscreenChange?.(false);
+    }
 
     this.clearIdleTimer();
     if (this.hudTimer !== null) {
@@ -1837,6 +1927,7 @@ export class PlayerUI {
       this.hudTimer = null;
     }
 
+    this.clickSurfaceEl.removeEventListener('pointerdown', this.handleSurfacePointerDown);
     this.clickSurfaceEl.removeEventListener('click', this.handleSurfaceClick);
     this.clickSurfaceEl.removeEventListener('dblclick', this.handleSurfaceDoubleClick);
     this.controlsBarEl.removeEventListener('pointerenter', this.handleControlsEnter);

@@ -1,3 +1,5 @@
+import { storageGet, storageSet } from '../platform/bridge';
+
 const VOD_PROGRESS_STORAGE_KEY = 'btp_vod_progress_v1';
 const MAX_STORED_VODS = 100;
 const MIN_SAVE_SECONDS = 5;
@@ -20,13 +22,8 @@ export interface ResolveVodStartParams {
 
 type VodProgressMap = Record<string, VodProgressEntry>;
 
-function hasChromeStorageLocal(): boolean {
-  return (
-    typeof chrome !== 'undefined' &&
-    Boolean(chrome.storage) &&
-    Boolean(chrome.storage.local)
-  );
-}
+let saveSeq = 0;
+const pendingCompletedVodIds = new Set<string>();
 
 function readLocalMirror(): VodProgressMap {
   try {
@@ -47,14 +44,16 @@ function readLocalMirror(): VodProgressMap {
   }
 }
 
-function writeLocalMirror(map: VodProgressMap): void {
+function writeLocalMirror(map: VodProgressMap): boolean {
   try {
     if (typeof localStorage === 'undefined') {
-      return;
+      return false;
     }
     localStorage.setItem(VOD_PROGRESS_STORAGE_KEY, JSON.stringify(map));
+    return true;
   } catch {
     // Ignore storage quota or privacy-mode errors.
+    return false;
   }
 }
 
@@ -166,32 +165,41 @@ export function saveVodProgress(
     };
   }
 
-  const pruned = pruneProgressMap(localMap);
-  writeLocalMirror(pruned);
+  if (isCompleted) {
+    pendingCompletedVodIds.add(cleanId);
+  } else {
+    pendingCompletedVodIds.delete(cleanId);
+  }
 
-  if (hasChromeStorageLocal()) {
+  const pruned = pruneProgressMap(localMap);
+  const wroteMirror = writeLocalMirror(pruned);
+  const seq = ++saveSeq;
+
+  void (async () => {
     try {
-      chrome.storage.local.get(VOD_PROGRESS_STORAGE_KEY, (items) => {
-        if (chrome.runtime?.lastError) {
-          return;
+      const remoteRaw = await storageGet<unknown>(VOD_PROGRESS_STORAGE_KEY, 'local');
+      if (wroteMirror && seq !== saveSeq) {
+        return;
+      }
+      const remoteMap =
+        remoteRaw && typeof remoteRaw === 'object'
+          ? sanitizeProgressMap(remoteRaw as Record<string, unknown>)
+          : {};
+      const localToMerge = wroteMirror ? readLocalMirror() : pruned;
+      const merged = mergeMaps(remoteMap, localToMerge);
+      for (const completedId of pendingCompletedVodIds) {
+        if (!localToMerge[completedId]) {
+          delete merged[completedId];
         }
-        const remoteRaw = items?.[VOD_PROGRESS_STORAGE_KEY];
-        const remoteMap =
-          remoteRaw && typeof remoteRaw === 'object'
-            ? sanitizeProgressMap(remoteRaw as Record<string, unknown>)
-            : {};
-        const merged = mergeMaps(remoteMap, pruned);
-        if (isCompleted) {
-          delete merged[cleanId];
-        }
-        chrome.storage.local.set({ [VOD_PROGRESS_STORAGE_KEY]: merged }, () => {
-          void chrome.runtime?.lastError;
-        });
-      });
+      }
+      await storageSet(VOD_PROGRESS_STORAGE_KEY, merged, 'local');
+      if (seq === saveSeq) {
+        pendingCompletedVodIds.clear();
+      }
     } catch {
       // Ignore extension context invalidation errors during unload.
     }
-  }
+  })();
 }
 
 /**
@@ -208,29 +216,11 @@ export async function loadVodProgressRecord(
 
   const localEntry = readLocalMirror()[cleanId] ?? null;
 
-  if (!hasChromeStorageLocal()) {
-    return localEntry;
-  }
-
-  const remoteEntry = await new Promise<VodProgressEntry | null>((resolve) => {
-    try {
-      chrome.storage.local.get(VOD_PROGRESS_STORAGE_KEY, (items) => {
-        if (chrome.runtime?.lastError) {
-          resolve(null);
-          return;
-        }
-        const remoteRaw = items?.[VOD_PROGRESS_STORAGE_KEY];
-        if (!remoteRaw || typeof remoteRaw !== 'object') {
-          resolve(null);
-          return;
-        }
-        const remoteMap = sanitizeProgressMap(remoteRaw as Record<string, unknown>);
-        resolve(remoteMap[cleanId] ?? null);
-      });
-    } catch {
-      resolve(null);
-    }
-  });
+  const remoteRaw = await storageGet<unknown>(VOD_PROGRESS_STORAGE_KEY, 'local');
+  const remoteEntry =
+    remoteRaw && typeof remoteRaw === 'object'
+      ? (sanitizeProgressMap(remoteRaw as Record<string, unknown>)[cleanId] ?? null)
+      : null;
 
   if (localEntry && remoteEntry) {
     return localEntry.updatedAtMs >= remoteEntry.updatedAtMs

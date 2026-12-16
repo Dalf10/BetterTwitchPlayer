@@ -1,12 +1,6 @@
+import { onStorageChanged, storageGet, storageSet } from '../platform/bridge';
 import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from './constants';
 import type { PlayerSettings } from './types';
-
-function getStorageArea(): chrome.storage.StorageArea | null {
-  if (typeof chrome === 'undefined' || !chrome.storage) {
-    return null;
-  }
-  return chrome.storage.sync ?? chrome.storage.local ?? null;
-}
 
 const VALID_BUFFER_PROFILES = new Set(['ultra-low', 'balanced', 'smooth']);
 const VALID_CHAT_STYLES = new Set([
@@ -167,24 +161,8 @@ export function sanitizeSettings(raw: unknown): PlayerSettings {
 }
 
 export async function loadSettings(): Promise<PlayerSettings> {
-  const area = getStorageArea();
-  if (!area) {
-    return { ...DEFAULT_SETTINGS };
-  }
-
-  return new Promise((resolve) => {
-    try {
-      area.get([SETTINGS_STORAGE_KEY], (result) => {
-        if (chrome.runtime?.lastError) {
-          resolve({ ...DEFAULT_SETTINGS });
-          return;
-        }
-        resolve(sanitizeSettings(result?.[SETTINGS_STORAGE_KEY]));
-      });
-    } catch {
-      resolve({ ...DEFAULT_SETTINGS });
-    }
-  });
+  const raw = await storageGet<unknown>(SETTINGS_STORAGE_KEY);
+  return sanitizeSettings(raw);
 }
 
 export async function saveSettings(
@@ -192,40 +170,14 @@ export async function saveSettings(
 ): Promise<PlayerSettings> {
   const current = await loadSettings();
   const next = sanitizeSettings({ ...current, ...partial });
-  const area = getStorageArea();
-  if (!area) {
-    return next;
-  }
-
-  return new Promise((resolve) => {
-    try {
-      area.set({ [SETTINGS_STORAGE_KEY]: next }, () => {
-        resolve(next);
-      });
-    } catch {
-      resolve(next);
-    }
-  });
+  await storageSet(SETTINGS_STORAGE_KEY, next);
+  return next;
 }
 
 export function onSettingsChanged(
   callback: (settings: PlayerSettings) => void
 ): () => void {
-  if (typeof chrome === 'undefined' || !chrome.storage?.onChanged) {
-    return () => {};
-  }
-
-  const listener = (
-    changes: Record<string, chrome.storage.StorageChange>,
-    _areaName: string
-  ) => {
-    if (changes[SETTINGS_STORAGE_KEY]) {
-      callback(sanitizeSettings(changes[SETTINGS_STORAGE_KEY].newValue));
-    }
-  };
-
-  chrome.storage.onChanged.addListener(listener);
-  return () => {
-    chrome.storage.onChanged.removeListener(listener);
-  };
+  return onStorageChanged(SETTINGS_STORAGE_KEY, (newValue) => {
+    callback(sanitizeSettings(newValue));
+  });
 }

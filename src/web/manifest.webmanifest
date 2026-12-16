@@ -1,0 +1,25 @@
+{
+  "name": "BetterTwitchPlayer",
+  "short_name": "BetterTwitch",
+  "description": "Anti-lag HLS player for Twitch with instant local DVR, live-to-VOD rewind, Ad-Swap, and 7TV chat overlay.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e0e10",
+  "theme_color": "#0e0e10",
+  "icons": [
+    {
+      "src": "/icons/icon192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,0 +1,944 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0e0e10" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <meta name="apple-mobile-web-app-title" content="BetterTwitchPlayer" />
+    <title>BetterTwitchPlayer</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/web.css" />
+  </head>
+  <body>
+    <div class="btp-app">
+      <header id="btp-topbar" class="btp-topbar">
+        <a
+          id="btp-brand-link"
+          class="btp-brand"
+          href="/"
+          aria-label="BetterTwitchPlayer Home"
+        >
+          <span class="btp-brand-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <rect x="4" y="6" width="3" height="12" rx="1.2" fill="currentColor" />
+              <path d="M10 6.5L20 12L10 17.5V6.5Z" fill="currentColor" />
+            </svg>
+          </span>
+          <span class="btp-brand-text">
+            <span class="btp-brand-name">BetterTwitchPlayer</span>
+            <span class="btp-brand-tag">WEB</span>
+          </span>
+        </a>
+
+        <form id="btp-search-form" class="btp-search-form" novalidate>
+          <div class="btp-search-field">
+            <input
+              id="btp-target-input"
+              class="btp-search-input"
+              type="text"
+              placeholder="es. dario_moccia o twitch.tv/videos/123456"
+              aria-label="Canale Twitch o URL VOD"
+              autocomplete="off"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
+              enterkeyhint="go"
+            />
+            <button
+              id="btp-launch-btn"
+              class="btp-launch-btn"
+              type="submit"
+            >
+              Guarda
+            </button>
+          </div>
+          <p
+            id="btp-search-error"
+            class="btp-input-error"
+            role="alert"
+            hidden
+          ></p>
+        </form>
+
+        <div class="btp-topbar-actions">
+          <button
+            id="btp-settings-btn"
+            class="btp-header-btn"
+            type="button"
+            aria-haspopup="dialog"
+            aria-controls="btp-settings-drawer"
+            aria-expanded="false"
+            title="Impostazioni"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"
+              />
+            </svg>
+            <span class="btp-header-btn-label">Impostazioni</span>
+          </button>
+        </div>
+      </header>
+
+      <nav
+        id="btp-recent-bar"
+        class="btp-recent-bar"
+        aria-label="Canali e VOD recenti"
+        hidden
+      >
+        <span class="btp-recent-label">Recenti</span>
+        <div id="btp-recent-list" class="btp-recent-list"></div>
+      </nav>
+
+      <main class="btp-main">
+        <section
+          id="btp-stage"
+          class="btp-stage"
+          aria-label="Player video"
+        >
+          <div id="btp-player-mount" class="btp-player-mount" hidden></div>
+
+          <div id="btp-empty-state" class="btp-empty-state">
+            <div class="btp-empty-card">
+              <div class="btp-empty-header">
+                <span class="btp-brand-icon btp-brand-icon-lg" aria-hidden="true">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                    <rect x="4" y="6" width="3" height="12" rx="1.2" fill="currentColor" />
+                    <path d="M10 6.5L20 12L10 17.5V6.5Z" fill="currentColor" />
+                  </svg>
+                </span>
+                <div>
+                  <h1 class="btp-empty-title">BetterTwitchPlayer</h1>
+                  <p class="btp-empty-subtitle">
+                    HLS anti-lag · DVR in RAM · Live-to-VOD rewind · Ad-Swap · Chat 7TV
+                  </p>
+                </div>
+              </div>
+
+              <div class="btp-install-actions" aria-label="Installazione app ed estensione">
+                <button
+                  id="btp-install-pwa-btn"
+                  class="btp-install-btn btp-install-btn-primary"
+                  type="button"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="currentColor"
+                      d="M17 1.01 7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14zm-4.2-5.76V8h-1.6v5.24L9.1 11.1 8 12.2l4 4 4-4-1.1-1.1-2.1 2.14z"
+                    />
+                  </svg>
+                  <span id="btp-install-pwa-label">Aggiungi Web App</span>
+                </button>
+                <button
+                  id="btp-install-ext-btn"
+                  class="btp-install-btn btp-install-btn-secondary"
+                  type="button"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="currentColor"
+                      d="M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5a2.5 2.5 0 0 0-5 0V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7s2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5a2.5 2.5 0 0 0 0-5z"
+                    />
+                  </svg>
+                  <span>Aggiungi Estensione</span>
+                </button>
+              </div>
+
+              <form id="btp-landing-form" class="btp-landing-form" novalidate>
+                <label class="btp-landing-label" for="btp-landing-input">
+                  Inserisci un canale Twitch o un link VOD
+                </label>
+                <div class="btp-landing-row">
+                  <input
+                    id="btp-landing-input"
+                    class="btp-landing-input"
+                    type="text"
+                    placeholder="es. dario_moccia oppure twitch.tv/videos/123456?t=1h2m"
+                    autocomplete="off"
+                    autocapitalize="none"
+                    autocorrect="off"
+                    spellcheck="false"
+                    enterkeyhint="go"
+                  />
+                  <button class="btp-landing-submit" type="submit">
+                    Avvia stream
+                  </button>
+                </div>
+                <p
+                  id="btp-landing-error"
+                  class="btp-input-error"
+                  role="alert"
+                  hidden
+                ></p>
+              </form>
+
+              <div
+                id="btp-landing-recents-wrap"
+                class="btp-landing-recents-wrap"
+                hidden
+              >
+                <div class="btp-landing-recents-head">
+                  <span>Canali e VOD recenti</span>
+                  <button
+                    id="btp-clear-recents-btn"
+                    class="btp-text-link-btn"
+                    type="button"
+                  >
+                    Pulisci cronologia
+                  </button>
+                </div>
+                <div id="btp-landing-recents" class="btp-recent-list"></div>
+              </div>
+
+              <div class="btp-empty-footer">
+                <span class="btp-empty-hint">
+                  URL diretti: <code>/&lt;canale&gt;</code> · <code>/videos/&lt;id&gt;?t=1h2m</code>
+                </span>
+                <button
+                  id="btp-landing-settings-btn"
+                  class="btp-text-link-btn"
+                  type="button"
+                >
+                  Configura player e chat 7TV
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div id="btp-offline-state" class="btp-offline-state" hidden>
+            <div class="btp-offline-card">
+              <span class="btp-offline-badge">OFFLINE</span>
+              <h2 id="btp-offline-title" class="btp-offline-title">
+                Canale attualmente offline
+              </h2>
+              <p id="btp-offline-desc" class="btp-offline-desc">
+                Lo stream non è in diretta. Riprova tra poco oppure incolla l'URL di un VOD nella barra in alto.
+              </p>
+              <div class="btp-offline-actions">
+                <button
+                  id="btp-offline-retry-btn"
+                  class="btp-btn-primary"
+                  type="button"
+                >
+                  Riprova
+                </button>
+                <a
+                  id="btp-offline-twitch-link"
+                  class="btp-btn-secondary"
+                  href="https://www.twitch.tv/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Apri su Twitch
+                </a>
+                <button
+                  id="btp-offline-home-btn"
+                  class="btp-btn-ghost"
+                  type="button"
+                >
+                  Torna alla home
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section
+          id="btp-stream-info"
+          class="btp-stream-info"
+          aria-label="Informazioni stream"
+          hidden
+        >
+          <div class="btp-stream-info-left">
+            <div class="btp-stream-meta-row">
+              <span id="btp-info-badge" class="btp-status-badge is-loading">
+                <span class="btp-status-dot" aria-hidden="true"></span>
+                <span id="btp-info-badge-text">CARICAMENTO</span>
+              </span>
+              <h2 id="btp-info-channel" class="btp-info-channel">—</h2>
+              <span id="btp-info-extra" class="btp-info-extra" hidden></span>
+            </div>
+            <p id="btp-info-title" class="btp-info-title"></p>
+          </div>
+
+          <div class="btp-stream-info-actions">
+            <button
+              id="btp-reload-btn"
+              class="btp-info-btn"
+              type="button"
+              title="Ricarica stream"
+            >
+              Ricarica
+            </button>
+            <a
+              id="btp-twitch-link"
+              class="btp-info-btn btp-info-link"
+              href="https://www.twitch.tv/"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Apri su Twitch
+            </a>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div
+      id="btp-settings-backdrop"
+      class="btp-drawer-backdrop"
+      hidden
+    ></div>
+
+    <aside
+      id="btp-settings-drawer"
+      class="btp-drawer"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="btp-drawer-title"
+      hidden
+    >
+      <header class="btp-drawer-header">
+        <div class="btp-drawer-title-group">
+          <h2 id="btp-drawer-title" class="btp-drawer-title">Impostazioni</h2>
+          <div
+            id="btp-save-toast"
+            class="btp-save-toast"
+            role="status"
+            aria-live="polite"
+          >
+            <span class="btp-toast-dot" aria-hidden="true"></span>
+            <span>Salvato automaticamente</span>
+          </div>
+        </div>
+        <button
+          id="btp-settings-close-btn"
+          class="btp-drawer-close"
+          type="button"
+          aria-label="Chiudi impostazioni"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"
+            />
+          </svg>
+        </button>
+      </header>
+
+      <div class="btp-drawer-body">
+        <section class="card">
+          <div class="section-header">
+            <h3 class="section-title">Profilo Buffer</h3>
+            <span class="section-hint">Anti-stutter</span>
+          </div>
+
+          <div class="profile-list" role="radiogroup" aria-label="Profilo Buffer">
+            <label class="profile-card">
+              <input
+                type="radio"
+                name="bufferProfile"
+                value="ultra-low"
+                class="sr-only"
+              />
+              <span class="radio-dot" aria-hidden="true"></span>
+              <span class="profile-info">
+                <span class="profile-top">
+                  <span class="profile-name">Ultra-Low Latency</span>
+                  <span class="latency-pill">~2s</span>
+                </span>
+                <span class="profile-desc">Ideale per interagire in chat</span>
+              </span>
+            </label>
+
+            <label class="profile-card">
+              <input
+                type="radio"
+                name="bufferProfile"
+                value="balanced"
+                class="sr-only"
+              />
+              <span class="radio-dot" aria-hidden="true"></span>
+              <span class="profile-info">
+                <span class="profile-top">
+                  <span class="profile-name">Bilanciato</span>
+                  <span class="latency-pill">~4s</span>
+                </span>
+                <span class="profile-desc">Compromesso tra latenza e stabilità</span>
+              </span>
+            </label>
+
+            <label class="profile-card">
+              <input
+                type="radio"
+                name="bufferProfile"
+                value="smooth"
+                class="sr-only"
+              />
+              <span class="radio-dot" aria-hidden="true"></span>
+              <span class="profile-info">
+                <span class="profile-top">
+                  <span class="profile-name">Smooth Anti-Lag</span>
+                  <span class="badge-recommended">Consigliato</span>
+                  <span class="latency-pill">~6-8s</span>
+                </span>
+                <span class="profile-desc">Elimina micro-stutter e buffering</span>
+              </span>
+            </label>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-header">
+            <h3 class="section-title">Qualità &amp; Audio</h3>
+            <span class="section-hint">Predefiniti</span>
+          </div>
+
+          <div class="chat-form">
+            <label class="field-row" for="preferred-quality-select">
+              <span class="field-label-row">
+                <span class="field-label">Qualità video preferita</span>
+              </span>
+              <select id="preferred-quality-select" class="popup-select">
+                <option value="auto">Automatica (Adattiva)</option>
+                <option value="source">Source / Massima (2K • 1080p60)</option>
+                <option value="1440p">1440p (2K)</option>
+                <option value="1080p">1080p</option>
+                <option value="720p">720p</option>
+                <option value="480p">480p</option>
+                <option value="360p">360p</option>
+                <option value="160p">160p</option>
+              </select>
+            </label>
+
+            <label class="field-row" for="volume-boost-range">
+              <span class="field-label-row">
+                <span class="field-label">Volume Boost</span>
+                <span id="volume-boost-value" class="field-value">100%</span>
+              </span>
+              <input
+                id="volume-boost-range"
+                class="popup-range"
+                type="range"
+                min="100"
+                max="300"
+                step="10"
+              />
+            </label>
+
+            <div class="divider"></div>
+
+            <label class="toggle-row" for="audio-compressor-toggle">
+              <span class="toggle-copy">
+                <span class="toggle-title">Compressore Audio (Normalizzatore)</span>
+                <span class="toggle-desc">
+                  Alza le voci basse e limita urla e picchi improvvisi
+                </span>
+              </span>
+              <span class="switch">
+                <input id="audio-compressor-toggle" type="checkbox" />
+                <span class="slider" aria-hidden="true"></span>
+              </span>
+            </label>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-header">
+            <h3 class="section-title">Durata DVR Locale</h3>
+            <span id="dvr-ram-badge" class="ram-badge">~225 MB RAM</span>
+          </div>
+          <p class="section-subtitle">
+            Rewind istantaneo in memoria senza ricaricare lo stream
+          </p>
+
+          <div
+            class="dvr-options"
+            role="radiogroup"
+            aria-label="Durata DVR Locale"
+          >
+            <label class="dvr-pill">
+              <input
+                type="radio"
+                name="localDvrMinutes"
+                value="2"
+                class="sr-only"
+              />
+              <span class="dvr-pill-time">2 min</span>
+              <span class="dvr-pill-ram">~90 MB</span>
+            </label>
+            <label class="dvr-pill">
+              <input
+                type="radio"
+                name="localDvrMinutes"
+                value="5"
+                class="sr-only"
+              />
+              <span class="dvr-pill-time">5 min</span>
+              <span class="dvr-pill-ram">~225 MB</span>
+            </label>
+            <label class="dvr-pill">
+              <input
+                type="radio"
+                name="localDvrMinutes"
+                value="10"
+                class="sr-only"
+              />
+              <span class="dvr-pill-time">10 min</span>
+              <span class="dvr-pill-ram">~450 MB</span>
+            </label>
+            <label class="dvr-pill">
+              <input
+                type="radio"
+                name="localDvrMinutes"
+                value="20"
+                class="sr-only"
+              />
+              <span class="dvr-pill-time">20 min</span>
+              <span class="dvr-pill-ram">~900 MB</span>
+            </label>
+          </div>
+        </section>
+
+        <section class="card toggles-stack">
+          <label class="toggle-row" for="vod-rewind-toggle">
+            <span class="toggle-copy">
+              <span class="toggle-title">Rewind lungo via VOD live</span>
+              <span class="toggle-desc">
+                Passa automaticamente al VOD live quando torni indietro oltre il
+                buffer locale
+              </span>
+            </span>
+            <span class="switch">
+              <input id="vod-rewind-toggle" type="checkbox" />
+              <span class="slider" aria-hidden="true"></span>
+            </span>
+          </label>
+
+          <div class="divider"></div>
+
+          <label class="toggle-row" for="ad-swap-toggle">
+            <span class="toggle-copy">
+              <span class="toggle-title">
+                Backup stream anti-ad (stile TwitchAdSolutions)
+              </span>
+              <span class="toggle-desc">
+                Passa automaticamente a uno stream pulito durante le pubblicità
+                integrate
+              </span>
+            </span>
+            <span class="switch">
+              <input id="ad-swap-toggle" type="checkbox" />
+              <span class="slider" aria-hidden="true"></span>
+            </span>
+          </label>
+
+          <div class="divider"></div>
+
+          <label class="toggle-row" for="show-stats-toggle">
+            <span class="toggle-copy">
+              <span class="toggle-title">Mostra statistiche player</span>
+              <span class="toggle-desc">
+                Overlay con latenza, buffer, FPS e bitrate
+              </span>
+            </span>
+            <span class="switch">
+              <input id="show-stats-toggle" type="checkbox" />
+              <span class="slider" aria-hidden="true"></span>
+            </span>
+          </label>
+        </section>
+
+        <section class="card">
+          <div class="section-header">
+            <h3 class="section-title">Chat su schermo (7TV)</h3>
+            <span class="section-hint">Overlay video</span>
+          </div>
+
+          <div class="chat-form">
+            <div class="field-grid">
+              <label class="field-row" for="chat-style-select">
+                <span class="field-label">Stile</span>
+                <select id="chat-style-select" class="popup-select">
+                  <option value="off">Disattivata</option>
+                  <option value="fade">Dissolvenza</option>
+                  <option value="transparent">Trasparente</option>
+                  <option value="glass">Vetro / Glass</option>
+                  <option value="marquee">Scorrimento (Danmaku)</option>
+                </select>
+              </label>
+
+              <label class="field-row" for="chat-position-select">
+                <span class="field-label">Posizione</span>
+                <select id="chat-position-select" class="popup-select">
+                  <option value="bottom-right">In basso a destra</option>
+                  <option value="bottom-left">In basso a sinistra</option>
+                  <option value="top-right">In alto a destra</option>
+                  <option value="top-left">In alto a sinistra</option>
+                  <option value="right-column">Colonna destra (tutta altezza)</option>
+                  <option value="left-column">Colonna sinistra (tutta altezza)</option>
+                  <option value="free">Posizione libera (trascina)</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="field-row" for="chat-opacity-range">
+              <span class="field-label-row">
+                <span class="field-label">Opacità</span>
+                <span id="chat-opacity-value" class="field-value">45%</span>
+              </span>
+              <input
+                id="chat-opacity-range"
+                class="popup-range"
+                type="range"
+                min="0"
+                max="90"
+                step="1"
+              />
+            </label>
+
+            <label class="field-row" for="chat-fontsize-range">
+              <span class="field-label-row">
+                <span class="field-label">Dimensione testo</span>
+                <span id="chat-fontsize-value" class="field-value">14px</span>
+              </span>
+              <input
+                id="chat-fontsize-range"
+                class="popup-range"
+                type="range"
+                min="12"
+                max="22"
+                step="1"
+              />
+            </label>
+
+            <label class="field-row" for="chat-width-range">
+              <span class="field-label-row">
+                <span class="field-label">Larghezza</span>
+                <span id="chat-width-value" class="field-value">340px</span>
+              </span>
+              <input
+                id="chat-width-range"
+                class="popup-range"
+                type="range"
+                min="220"
+                max="640"
+                step="10"
+              />
+            </label>
+
+            <label class="field-row" for="chat-height-range">
+              <span class="field-label-row">
+                <span class="field-label">Altezza</span>
+                <span id="chat-height-value" class="field-value">320px</span>
+              </span>
+              <input
+                id="chat-height-range"
+                class="popup-range"
+                type="range"
+                min="140"
+                max="1000"
+                step="10"
+              />
+            </label>
+
+            <label class="field-row" for="chat-fade-range">
+              <span class="field-label-row">
+                <span class="field-label">Durata dissolvenza</span>
+                <span id="chat-fade-value" class="field-value">10s</span>
+              </span>
+              <input
+                id="chat-fade-range"
+                class="popup-range"
+                type="range"
+                min="4"
+                max="30"
+                step="1"
+              />
+            </label>
+
+            <label class="field-row" for="chat-maxmsg-range">
+              <span class="field-label-row">
+                <span class="field-label">Messaggi massimi</span>
+                <span id="chat-maxmsg-value" class="field-value">12</span>
+              </span>
+              <input
+                id="chat-maxmsg-range"
+                class="popup-range"
+                type="range"
+                min="3"
+                max="60"
+                step="1"
+              />
+            </label>
+
+            <div class="divider"></div>
+
+            <label class="checkbox-row" for="chat-fullscreen-checkbox">
+              <span class="toggle-title">Solo a schermo intero</span>
+              <input
+                id="chat-fullscreen-checkbox"
+                class="popup-checkbox"
+                type="checkbox"
+              />
+            </label>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-header">
+            <h3 class="section-title">Combinazione di colori</h3>
+            <span class="section-hint">Tema UI</span>
+          </div>
+
+          <div class="theme-grid" role="group" aria-label="Combinazione di colori">
+            <button
+              type="button"
+              class="theme-swatch"
+              data-theme-preset="twitch"
+              aria-pressed="false"
+            >
+              <span
+                class="theme-dot"
+                style="background-color: #9147ff"
+                aria-hidden="true"
+              ></span>
+              <span class="theme-label">Twitch Viola</span>
+            </button>
+
+            <button
+              type="button"
+              class="theme-swatch"
+              data-theme-preset="cyberpunk"
+              aria-pressed="false"
+            >
+              <span
+                class="theme-dot"
+                style="background-color: #00d4ff"
+                aria-hidden="true"
+              ></span>
+              <span class="theme-label">Cyber Neon</span>
+            </button>
+
+            <button
+              type="button"
+              class="theme-swatch"
+              data-theme-preset="crimson"
+              aria-pressed="false"
+            >
+              <span
+                class="theme-dot"
+                style="background-color: #ff3366"
+                aria-hidden="true"
+              ></span>
+              <span class="theme-label">Crimson</span>
+            </button>
+
+            <button
+              type="button"
+              class="theme-swatch"
+              data-theme-preset="emerald"
+              aria-pressed="false"
+            >
+              <span
+                class="theme-dot"
+                style="background-color: #10b981"
+                aria-hidden="true"
+              ></span>
+              <span class="theme-label">Emerald</span>
+            </button>
+
+            <button
+              type="button"
+              class="theme-swatch"
+              data-theme-preset="amber"
+              aria-pressed="false"
+            >
+              <span
+                class="theme-dot"
+                style="background-color: #f59e0b"
+                aria-hidden="true"
+              ></span>
+              <span class="theme-label">Amber Gold</span>
+            </button>
+
+            <button
+              type="button"
+              class="theme-swatch"
+              data-theme-preset="monochrome"
+              aria-pressed="false"
+            >
+              <span
+                class="theme-dot"
+                style="background-color: #e4e4e7"
+                aria-hidden="true"
+              ></span>
+              <span class="theme-label">Minimal Mono</span>
+            </button>
+
+            <div class="theme-custom-row">
+              <button
+                type="button"
+                class="theme-swatch theme-swatch-custom"
+                data-theme-preset="custom"
+                aria-pressed="false"
+              >
+                <span
+                  id="custom-theme-dot"
+                  class="theme-dot"
+                  style="background-color: #9147ff"
+                  aria-hidden="true"
+                ></span>
+                <span class="theme-label">Personalizzato</span>
+              </button>
+              <label
+                class="theme-color-picker"
+                for="custom-accent-color"
+                title="Scegli colore personalizzato"
+              >
+                <input
+                  id="custom-accent-color"
+                  class="theme-color-input"
+                  type="color"
+                  value="#9147ff"
+                  aria-label="Colore personalizzato"
+                />
+                <span id="custom-accent-hex" class="theme-hex">#9147ff</span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <footer class="btp-drawer-footer">
+          <div class="shortcuts-row" aria-label="Scorciatoie da tastiera">
+            <span class="shortcut-chip"><kbd>Spazio</kbd> Pausa</span>
+            <span class="shortcut-chip"><kbd>←/→</kbd> Seek</span>
+            <span class="shortcut-chip"><kbd>,/.</kbd> Velocità</span>
+            <span class="shortcut-chip"><kbd>F</kbd> Schermo intero</span>
+            <span class="shortcut-chip"><kbd>T</kbd> Teatro</span>
+            <span class="shortcut-chip"><kbd>P</kbd> PiP</span>
+            <span class="shortcut-chip"><kbd>M</kbd> Muto</span>
+            <span class="shortcut-chip"><kbd>C</kbd> Chat</span>
+            <span class="shortcut-chip"><kbd>S</kbd> Stats</span>
+          </div>
+          <button
+            id="btp-reset-settings-btn"
+            class="btp-reset-btn"
+            type="button"
+          >
+            Ripristina impostazioni predefinite
+          </button>
+        </footer>
+      </div>
+    </aside>
+
+    <div
+      id="btp-install-modal-backdrop"
+      class="btp-modal-backdrop"
+      hidden
+    >
+      <div
+        id="btp-install-modal"
+        class="btp-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="btp-install-modal-title"
+      >
+        <header class="btp-modal-header">
+          <h2 id="btp-install-modal-title" class="btp-modal-title">
+            Installa BetterTwitchPlayer
+          </h2>
+          <button
+            id="btp-install-modal-close"
+            class="btp-drawer-close"
+            type="button"
+            aria-label="Chiudi finestra"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"
+              />
+            </svg>
+          </button>
+        </header>
+
+        <div id="btp-modal-pwa-content" class="btp-modal-body" hidden>
+          <p class="btp-modal-lead">
+            Aggiungi la Web App alla schermata Home per usarla a schermo intero senza barra del browser, con rewind live e chat 7TV.
+          </p>
+          <ol class="btp-modal-steps">
+            <li>
+              <strong>iPhone / iPad (Safari):</strong> tocca il tasto
+              <strong>Condividi</strong> nella barra in basso (quadrato con freccia verso l'alto) e scegli
+              <strong>Aggiungi alla schermata Home</strong>.
+            </li>
+            <li>
+              <strong>Android / Desktop (Chrome, Edge):</strong> apri il menu del browser (⋮) e tocca
+              <strong>Installa app</strong> oppure <strong>Aggiungi a schermata Home</strong>.
+            </li>
+          </ol>
+        </div>
+
+        <div id="btp-modal-ext-content" class="btp-modal-body" hidden>
+          <p class="btp-modal-lead">
+            Installa l'estensione Manifest V3 su <strong>Google Chrome</strong> o <strong>Opera GX</strong> direttamente dal repository:
+          </p>
+          <ol class="btp-modal-steps">
+            <li>
+              Scarica il codice dal repository e compila l'estensione:
+              <div class="btp-code-row">
+                <code id="btp-ext-cmd-code">npm install &amp;&amp; npm run build</code>
+                <button
+                  id="btp-copy-ext-cmd-btn"
+                  class="btp-copy-btn"
+                  type="button"
+                >
+                  Copia
+                </button>
+              </div>
+            </li>
+            <li>
+              Apri <code>chrome://extensions</code> (o <code>opera://extensions</code>) e attiva la
+              <strong>Modalità sviluppatore</strong>.
+            </li>
+            <li>
+              Clicca <strong>Carica estensione non pacchettizzata</strong> e seleziona la cartella <code>dist/</code>.
+            </li>
+          </ol>
+          <div class="btp-modal-actions">
+            <a
+              class="btp-btn-primary"
+              href="https://github.com/Dalf10/BetterTwitchPlayer"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Apri su GitHub
+            </a>
+            <button
+              id="btp-install-modal-done"
+              class="btp-btn-secondary"
+              type="button"
+            >
+              Chiudi
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

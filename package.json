@@ -6,6 +6,8 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
+    "build:web": "node build.mjs --web",
+    "build:all": "node build.mjs --all",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

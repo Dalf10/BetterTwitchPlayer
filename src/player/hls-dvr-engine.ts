@@ -22,9 +22,9 @@ import {
   DVR_VIRTUAL_PLAYLIST_URL,
   LIVE_EDGE_SNAP_THRESHOLD_MS,
 } from '../shared/constants';
+import { sendBackgroundRequest } from '../platform/bridge';
 import type {
   BackgroundRequest,
-  BackgroundResponse,
   BufferProfile,
   LiveStreamInfo,
   PlaybackMode,
@@ -563,28 +563,12 @@ async function fetchTextWithFallback(url: string): Promise<string> {
     // Fall through to background script fetch when CORS blocks direct access.
   }
 
-  if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-    const req: BackgroundRequest = { type: 'FETCH_TEXT', url };
-    const res = await new Promise<BackgroundResponse<string>>((resolve, reject) => {
-      try {
-        chrome.runtime.sendMessage(req, (reply: BackgroundResponse<string>) => {
-          if (chrome.runtime.lastError) {
-            reject(new Error(chrome.runtime.lastError.message));
-            return;
-          }
-          resolve(reply);
-        });
-      } catch (err) {
-        reject(err);
-      }
-    });
-    if (res?.ok && typeof res.data === 'string') {
-      return res.data;
-    }
-    throw new Error(res && !res.ok ? res.error : 'Background FETCH_TEXT failed');
+  const req: BackgroundRequest = { type: 'FETCH_TEXT', url };
+  const res = await sendBackgroundRequest<string>(req);
+  if (res.ok && typeof res.data === 'string') {
+    return res.data;
   }
-
-  throw new Error(`Failed to fetch playlist: ${url}`);
+  throw new Error(!res.ok ? res.error : 'Background FETCH_TEXT failed');
 }
 
 /**
@@ -684,6 +668,19 @@ export class HlsDvrEngine {
     this.settings = { ...settings };
     this.ringBuffer = new DvrRingBuffer(settings.localDvrMinutes);
 
+    this.video.playsInline = true;
+    const hasManagedMediaSource =
+      (typeof window !== 'undefined' &&
+        typeof (window as Window & { ManagedMediaSource?: unknown })
+          .ManagedMediaSource !== 'undefined') ||
+      (typeof globalThis !== 'undefined' &&
+        typeof (globalThis as { ManagedMediaSource?: unknown })
+          .ManagedMediaSource !== 'undefined');
+    if (hasManagedMediaSource) {
+      (
+        this.video as HTMLVideoElement & { disableRemotePlayback?: boolean }
+      ).disableRemotePlayback = true;
+    }
     this.video.volume = Math.max(0, Math.min(1, settings.volume));
     this.video.muted = settings.muted;
 
@@ -2014,10 +2011,6 @@ export class HlsDvrEngine {
     supportedCodecs?: string,
     targetHeight?: number
   ): Promise<BackupLivePlaylistResult | null> {
-    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
-      return null;
-    }
-
     const req: BackgroundRequest = {
       type: 'FETCH_BACKUP_LIVE_PLAYLIST',
       channel,
@@ -2026,22 +2019,15 @@ export class HlsDvrEngine {
       targetHeight,
     };
 
-    return new Promise<BackupLivePlaylistResult | null>((resolve) => {
-      try {
-        chrome.runtime.sendMessage(
-          req,
-          (reply: BackgroundResponse<BackupLivePlaylistResult | null>) => {
-            if (chrome.runtime.lastError || !reply?.ok) {
-              resolve(null);
-              return;
-            }
-            resolve(reply.data ?? null);
-          }
-        );
-      } catch {
-        resolve(null);
+    try {
+      const reply = await sendBackgroundRequest<BackupLivePlaylistResult | null>(req);
+      if (!reply.ok) {
+        return null;
       }
-    });
+      return reply.data ?? null;
+    } catch {
+      return null;
+    }
   }
 
   private captureLiveFragment(

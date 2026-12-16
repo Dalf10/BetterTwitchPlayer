@@ -10,9 +10,9 @@ import {
   resolveVodStartSeconds,
   saveVodProgress,
 } from '../shared/vod-progress';
+import { sendBackgroundRequest } from '../platform/bridge';
 import type {
   BackgroundRequest,
-  BackgroundResponse,
   ChatMessage,
   LiveStreamInfo,
   PlayerSettings,
@@ -65,28 +65,12 @@ function getRouteKey(route: TwitchRoute): string {
   }
 }
 
-function requestBackground<T>(request: BackgroundRequest): Promise<T> {
-  return new Promise((resolve, reject) => {
-    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
-      reject(new Error('Runtime estensione non disponibile'));
-      return;
-    }
-    chrome.runtime.sendMessage(request, (response: BackgroundResponse<T> | undefined) => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
-        return;
-      }
-      if (!response) {
-        reject(new Error('Nessuna risposta dal service worker'));
-        return;
-      }
-      if (!response.ok) {
-        reject(new Error(response.error || 'Errore sconosciuto'));
-        return;
-      }
-      resolve(response.data);
-    });
-  });
+async function requestBackground<T>(request: BackgroundRequest): Promise<T> {
+  const response = await sendBackgroundRequest<T>(request);
+  if (!response.ok) {
+    throw new Error(response.error || 'Errore sconosciuto');
+  }
+  return response.data;
 }
 
 class BetterTwitchController {
