@@ -304,6 +304,7 @@ function mountCategoryDetail(
     art.src = category.boxArtUrl;
     art.alt = category.name;
     heroMain.appendChild(art);
+    hero.style.setProperty('--hero-art', `url("${category.boxArtUrl.replace(/"/g, "%22")}")`);
   }
 
   const heroText = document.createElement('div');

@@ -10,7 +10,7 @@ import { ordered } from './search-order';
 import { ChatComposer } from './chat-composer';
 import { fetchProfiles, fetchBadges } from './twitch-client';
 import { trackPlayback, loadChannelAvatar, showProfile, preferredChannels, favorites, clearWatchTime } from './personal';
-import { setupShell, actionIcon, byId, button, appendMessage, showOnline, type View } from './shell';
+import { setupShell, actionIcon, byId, button, appendMessage, showOnline, showRecommended, type View } from './shell';
 import { enhanceControls } from './touch';
 import { ChatHistorySync } from '../content/chat-history';
 import { applyThirdPartyEmotes, buildEmoteMap } from '../content/emote-parser';
@@ -164,6 +164,32 @@ function isSafeHttpUrl(raw: string): boolean {
   } catch {
     return false;
   }
+}
+
+const AVATAR_TINTS = ['#FFB547', '#5BD3FF', '#FF7AA8', '#2BD48A', '#C9A7FF', '#FF9F5B', '#7EE0FF', '#B4F25C'];
+
+function createChannelAvatar(name: string, imageUrl?: string): HTMLElement {
+  const el = document.createElement('span');
+  el.className = 'btp-card-avatar';
+  el.textContent = name.slice(0, 1).toUpperCase();
+  let hash = 0;
+  for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  el.style.background = AVATAR_TINTS[hash % AVATAR_TINTS.length];
+  if (imageUrl?.startsWith('https://')) {
+    const img = new Image();
+    img.alt = '';
+    img.loading = 'lazy';
+    img.onload = () => el.replaceChildren(img);
+    img.src = imageUrl;
+  }
+  return el;
+}
+
+function formatUptime(startedAt: string): string {
+  const ms = Date.now() - Date.parse(startedAt);
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const minutes = Math.floor(ms / 60_000);
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
 }
 
 function formatViewerCount(count: number): string {
@@ -713,7 +739,26 @@ class BetterTwitchWebApp {
     favorites(logins,counts,profiles,followed,channel => this.navigateToRoute({kind:'live',channel}));
     const row = byId('my-live');
     row.hidden = followed.length < 2;
-    row.querySelector('div')!.replaceChildren(...followed.slice(1,9).map(s => this.createStreamCard(s)));
+    const rowStreams = followed.slice(1,9);
+    const rowGrid = row.querySelector('.btp-browse-grid')!;
+    const drawRow = (game: string) => rowGrid.replaceChildren(
+      ...rowStreams.filter(s => !game || s.gameName === game).map(s => this.createStreamCard(s)));
+    row.querySelector('.btp-chips')?.remove();
+    const games = [...new Set(rowStreams.map(s => s.gameName).filter(Boolean))];
+    if (games.length > 1) {
+      const chips = document.createElement('div');
+      chips.className = 'btp-chips';
+      for (const game of ['', ...games.slice(0, 6)]) {
+        const chip = button(game || 'Tutti', () => {
+          chips.querySelectorAll('button').forEach(b => b.classList.toggle('is-active', b === chip));
+          drawRow(game);
+        });
+        if (!game) chip.classList.add('is-active');
+        chips.append(chip);
+      }
+      rowGrid.before(chips);
+    }
+    drawRow('');
     const category = logins.map(login => profiles.find(p => p.login === login)).find(p => p?.gameId);
     const gameId = category?.gameId || followed.find(s => s.gameId)?.gameId;
     const game = category?.game || followed.find(s => s.gameId)?.gameName;
@@ -758,27 +803,67 @@ class BetterTwitchWebApp {
   private feature(streams: HelixStreamItem[]) {
     const area = byId('featured');
     let index = 0;
+    const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) => {
+      const node = document.createElement(tag);
+      node.className = cls;
+      if (text) node.textContent = text;
+      return node;
+    };
     const draw = () => {
       const stream = streams[index];
-      const card = this.createStreamCard(stream);
-      const img = card.querySelector('img');
-      if (img) {
-        img.loading = 'eager';
-        img.src = img.src.replace('440x248','1280x720');
-        const ambient = img.cloneNode() as HTMLImageElement;
-        ambient.alt = '';
-        ambient.className = 'hero-ambient';
-        card.prepend(ambient);
+      const name = stream.userName || stream.userLogin;
+      const watch = () => this.navigateToRoute({ kind: 'live', channel: stream.userLogin });
+      const hero = el('section', 'btp-hero');
+
+      const media = el('button', 'btp-hero-media');
+      media.type = 'button';
+      media.setAttribute('aria-label', `Guarda ${name}`);
+      media.onclick = watch;
+      if (isSafeHttpUrl(stream.thumbnailUrl)) {
+        const img = el('img', 'btp-hero-thumb');
+        img.src = stream.thumbnailUrl.replace('440x248', '1280x720');
+        img.alt = '';
+        media.append(img);
       }
-      const cta = document.createElement('strong');
-      const eq = document.createElement('span');
-      eq.className = 'btp-hero-eq';
+      const badges = el('div', 'btp-hero-badges');
+      badges.append(el('span', 'btp-card-live-badge', 'LIVE'), el('span', 'btp-hero-chip', `${formatViewerCount(stream.viewerCount)} spettatori`));
+      const play = el('span', 'btp-hero-play');
+      play.innerHTML = '<svg width="28" height="28" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>';
+      const eq = el('span', 'btp-hero-eq');
       eq.setAttribute('aria-hidden', 'true');
-      eq.append(...[0, 1, 2].map(() => document.createElement('i')));
-      cta.append(eq, 'Guarda ora');
-      card.querySelector('.btp-card-body')!.append(cta);
-      area.replaceChildren(card);
+      eq.append(...[0, 1, 2, 3].map(() => document.createElement('i')));
+      media.append(badges, play, eq);
+
+      const info = el('div', 'btp-hero-info');
+      info.append(el('span', 'btp-hero-kicker', `In evidenza · ${index + 1}/${streams.length}`));
+      const who = el('div', 'btp-hero-who');
+      const whoText = el('div', 'btp-hero-who-text');
+      whoText.append(el('span', 'btp-hero-name', name), el('span', 'btp-hero-game', [stream.gameName, stream.language?.toUpperCase()].filter(Boolean).join(' · ')));
+      who.append(createChannelAvatar(name, stream.profileImageUrl), whoText);
+      const title = el('h2', 'btp-hero-title', stream.title || name);
+      const actions = el('div', 'btp-hero-actions');
+      const cta = el('button', 'btp-hero-cta');
+      cta.type = 'button';
+      cta.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>';
+      cta.append('Guarda ora');
+      cta.onclick = watch;
+      const profile = el('button', 'btp-hero-secondary', 'Profilo');
+      profile.type = 'button';
+      profile.onclick = () => this.openProfilePage(stream.userLogin);
+      actions.append(cta, profile);
+      info.append(who, title, actions);
+      hero.append(media, info);
+      area.replaceChildren(hero);
       if (streams.length > 1) {
+        const dots = el('div', 'btp-hero-dots');
+        streams.forEach((_, i) => {
+          const dot = el('button', i === index ? 'is-active' : '');
+          dot.type = 'button';
+          dot.setAttribute('aria-label', `Slide ${i + 1}`);
+          dot.onclick = () => { index = i; draw(); };
+          dots.append(dot);
+        });
+        info.append(dots);
         // Advancing on animationend keeps autoplay in sync with the bar, which CSS pauses on hover and disables for reduced motion.
         const progress = document.createElement('div');
         progress.className = 'btp-hero-progress';
@@ -786,18 +871,7 @@ class BetterTwitchWebApp {
           index = (index + 1) % streams.length;
           draw();
         });
-        area.append(progress);
-        const controls = document.createElement('div');
-        controls.className = 'slides';
-        for (const delta of [-1,1]) {
-          const b = button(delta < 0 ? '‹' : '›', () => {
-            index = (index + delta + streams.length) % streams.length;
-            draw();
-          });
-          b.title = delta < 0 ? 'Precedente' : 'Successivo';
-          controls.append(b);
-        }
-        area.append(controls);
+        dots.querySelector('.is-active')!.append(progress);
       }
     };
     draw();
@@ -806,6 +880,9 @@ class BetterTwitchWebApp {
 
   public start(): void {
     this.initShell();
+    void fetchTopStreams({language:'it',first:20})
+      .then(list => showRecommended(list, s => this.navigateToRoute({kind:'live',channel:s.userLogin})))
+      .catch(() => {});
     this.applyWebTheme(this.settings.themePreset, this.settings.customAccentColor);
     this.applySettingsToDrawerDom(this.settings);
     this.inspectAuthErrorQuery();
@@ -1086,6 +1163,11 @@ class BetterTwitchWebApp {
       history: 'Cronologia', search: 'Risultati per “' + this.lastSearchQuery + '”'
     };
     byId('view-title').textContent = titles[tab];
+    const subtitles: Partial<Record<typeof tab, string>> = {
+      categories: 'Esplora giochi e community. Spettatori aggiornati in tempo reale.',
+      history: 'Salvata solo su questo dispositivo.',
+    };
+    byId('view-title').dataset.sub = subtitles[tab] ?? '';
     document.querySelectorAll<HTMLElement>('#rail [data-view]').forEach(el =>
       el.classList.toggle('selected',el.dataset.view === tab));
     if (tab === 'history') {
@@ -1156,6 +1238,7 @@ class BetterTwitchWebApp {
     if (tab === 'categories' || (tab === 'top-streams' && this.selectedCategory)) {
       this.categoryFilterEl.hidden = true;
       byId('view-title').textContent = this.selectedCategory?.name || 'Categorie';
+      byId('view-title').dataset.sub = this.selectedCategory ? '' : 'Esplora giochi e community. Spettatori aggiornati in tempo reale.';
       byId('browse').dataset.view = 'categories';
       document.querySelectorAll<HTMLElement>('#rail [data-view]').forEach(el =>
         el.classList.toggle('selected',el.dataset.view === 'categories'));
@@ -1284,9 +1367,20 @@ class BetterTwitchWebApp {
     viewers.textContent = `${formatViewerCount(stream.viewerCount)} spettatori`;
 
     thumbWrap.append(liveBadge, viewers);
+    const uptime = formatUptime(stream.startedAt);
+    if (uptime) {
+      const uptimeBadge = document.createElement('span');
+      uptimeBadge.className = 'btp-card-uptime';
+      uptimeBadge.textContent = uptime;
+      thumbWrap.append(uptimeBadge);
+    }
 
     const body = document.createElement('div');
     body.className = 'btp-card-body';
+    body.append(createChannelAvatar(stream.userName || stream.userLogin, stream.profileImageUrl));
+    const text = document.createElement('div');
+    text.className = 'btp-card-text';
+    body.append(text);
 
     const title = document.createElement('span');
     title.className = 'btp-card-title';
@@ -1297,12 +1391,12 @@ class BetterTwitchWebApp {
     channel.className = 'btp-card-channel';
     channel.textContent = stream.userName || stream.userLogin;
 
-    body.append(title, channel);
+    text.append(title, channel);
     if (stream.gameName) {
       const meta = document.createElement('span');
       meta.className = 'btp-card-meta';
       meta.textContent = stream.gameName;
-      body.appendChild(meta);
+      text.appendChild(meta);
     }
 
     card.append(thumbWrap, body);
@@ -1329,6 +1423,7 @@ class BetterTwitchWebApp {
 
   private renderStreamCards(container: HTMLElement, streams: HelixStreamItem[]): void {
     if (this.activeBrowseTab === 'followed') {
+      byId('view-title').dataset.sub = streams.length === 1 ? '1 canale in diretta' : `${streams.length} canali in diretta`;
       this.online = streams;
       showOnline(streams, s => this.navigateToRoute({ kind:'live',channel:s.userLogin }));
     }
@@ -2190,7 +2285,7 @@ class BetterTwitchWebApp {
     this.renderRecentTargets();
   }
 
-  private renderRecentChipList(container: HTMLElement): void {
+  private renderRecentChipList(container: HTMLElement, detailed = false): void {
     container.replaceChildren();
     const activeKey = getRouteKey(this.currentRoute);
 
@@ -2216,6 +2311,26 @@ class BetterTwitchWebApp {
       labelSpan.textContent = item.label;
 
       mainBtn.append(kindBadge, labelSpan);
+      if (detailed) {
+        const thumb = document.createElement('span');
+        thumb.className = 'btp-recent-thumb';
+        thumb.textContent = item.label.slice(0, 1).toUpperCase();
+        if (item.thumbnail && isSafeHttpUrl(item.thumbnail)) {
+          const img = new Image();
+          img.alt = '';
+          img.loading = 'lazy';
+          img.onload = () => thumb.replaceChildren(img);
+          img.src = item.thumbnail;
+        }
+        const sub = document.createElement('small');
+        sub.className = 'btp-recent-sub';
+        sub.textContent = [item.subtitle, item.kind === 'live' ? 'Diretta' : 'VOD'].filter(Boolean).join(' · ');
+        const when = document.createElement('time');
+        when.className = 'btp-recent-when';
+        when.textContent = formatRelativeDate(new Date(item.updatedAtMs).toISOString());
+        mainBtn.prepend(thumb);
+        mainBtn.append(sub, when);
+      }
       mainBtn.addEventListener('click', () => {
         if (item.kind === 'live' && item.channel) {
           this.navigateToRoute({ kind: 'live', channel: item.channel });
@@ -2251,7 +2366,7 @@ class BetterTwitchWebApp {
       return;
     }
     this.renderRecentChipList(this.recentListEl);
-    this.renderRecentChipList(this.landingRecentsEl);
+    this.renderRecentChipList(this.landingRecentsEl, true);
   }
 
   private persistActiveVodProgress(force = false): void {

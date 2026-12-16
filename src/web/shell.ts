@@ -114,7 +114,26 @@ export function setupShell(open: (view: View) => void, launch: (channel: string)
   }
   const online = document.createElement('div');
   online.id = 'online';
+  const followedList = document.createElement('div');
+  followedList.id = 'online-followed';
+  const recommendedList = document.createElement('div');
+  recommendedList.id = 'online-recommended';
+  online.append(followedList, recommendedList);
   rail.append(online);
+  // Desktop puts primary navigation in the topbar, like Twitch; the rail keeps it for the mobile bottom bar.
+  const topnav = document.createElement('nav');
+  topnav.className = 'btp-topnav';
+  topnav.setAttribute('aria-label', 'Navigazione principale');
+  for (const view of ['top-streams','followed','categories','history']) {
+    const original = rail.querySelector<HTMLButtonElement>(`[data-view="${view}"]`)!;
+    const copy = original.cloneNode(true) as HTMLButtonElement;
+    delete copy.dataset.view;
+    copy.onclick = () => original.click();
+    new MutationObserver(() => copy.classList.toggle('selected', original.classList.contains('selected')))
+      .observe(original, {attributes: true, attributeFilter: ['class']});
+    topnav.append(copy);
+  }
+  byId('btp-brand-link').after(topnav);
   setupRailResize(rail,rail.querySelector<HTMLButtonElement>('[data-view="collapse"]')!);
   const filter = byId('btp-landing-input') as HTMLInputElement;
   byId('btp-landing-form').onsubmit = e => e.preventDefault();
@@ -132,13 +151,27 @@ export function setupShell(open: (view: View) => void, launch: (channel: string)
   new MutationObserver(filterHistory).observe(byId('btp-landing-recents'), {childList:true});
   document.querySelector('.btp-drawer-body')!.append(document.querySelector('.btp-install-actions')!);
   const names = ['Buffer e latenza','Qualità e audio','Durata DVR','Riproduzione','Chat e 7TV','Aspetto'];
+  const body = document.querySelector('.btp-drawer-body')!;
+  const tabs = document.createElement('nav');
+  tabs.className = 'btp-settings-tabs';
+  tabs.setAttribute('aria-label', 'Sezioni impostazioni');
+  body.prepend(tabs);
+  const sections: HTMLDetailsElement[] = [];
   document.querySelectorAll('.btp-drawer-body > .card').forEach((card,i) => {
     const details = document.createElement('details');
     const summary = document.createElement('summary');
     summary.textContent = names[i];
     card.before(details);
     details.append(summary, card);
+    sections.push(details);
+    // Desktop shows one section at a time from these tabs; mobile keeps the accordion summaries.
+    const tab = button(names[i], () => {
+      sections.forEach(d => d.open = d === details);
+      tabs.querySelectorAll('button').forEach(b => b.classList.toggle('is-active', b === tab));
+    });
+    tabs.append(tab);
   });
+  (tabs.firstElementChild as HTMLButtonElement | null)?.click();
   let start = 0;
   byId('browse').addEventListener('touchstart', e => {
     start = window.scrollY === 0 ? e.touches[0].clientY : -1;
@@ -272,31 +305,56 @@ export function setupShell(open: (view: View) => void, launch: (channel: string)
   });
 }
 
+let followedLogins = new Set<string>();
+let recommended: {streams: HelixStreamItem[]; launch: (s: HelixStreamItem) => void} | undefined;
+
 export function showOnline(streams: HelixStreamItem[], launch: (s: HelixStreamItem) => void) {
-  const list = byId('online');
+  byId('following-strip').replaceChildren();
+  followedLogins = new Set(streams.map(s => s.userLogin));
+  fillChannelList(byId('online-followed'), 'Seguiti in diretta', streams, launch, true);
+  if (recommended) showRecommended(recommended.streams, recommended.launch);
+}
+
+export function showRecommended(streams: HelixStreamItem[], launch: (s: HelixStreamItem) => void) {
+  recommended = {streams, launch};
+  const fresh = streams.filter(s => !followedLogins.has(s.userLogin)).slice(0,8);
+  fillChannelList(byId('online-recommended'), 'Canali consigliati', fresh, launch, false);
+}
+
+function fillChannelList(list: HTMLElement, title: string, streams: HelixStreamItem[], launch: (s: HelixStreamItem) => void, withStrip: boolean) {
   const strip = byId('following-strip');
-  strip.replaceChildren();
   list.replaceChildren();
   if (!streams.length) return;
   const heading = document.createElement('small');
-  heading.textContent = 'Seguiti in diretta';
+  heading.textContent = title;
+  if (withStrip) {
+    const count = document.createElement('b');
+    count.textContent = String(streams.length);
+    heading.append(count);
+  }
   list.append(heading);
   for (const s of streams.slice(0,12)) {
     const b = button('', () => launch(s));
     b.title = s.userName;
     const avatar = document.createElement('strong');
-    avatar.textContent = s.userName.slice(0,2).toUpperCase();
+    avatar.textContent = s.userName.slice(0,1).toUpperCase();
     const name = document.createElement('span');
     name.textContent = s.userName;
+    const game = document.createElement('i');
+    game.textContent = s.gameName;
     const viewers = document.createElement('em');
     viewers.textContent = new Intl.NumberFormat('it-IT', {notation:'compact', maximumFractionDigits:1}).format(s.viewerCount);
-    b.append(avatar,name,viewers);
+    b.append(avatar,name,game,viewers);
     list.append(b);
-    const compact = b.cloneNode(true) as HTMLButtonElement;
-    compact.onclick = () => b.click();
-    strip.append(compact);
+    const targets = [avatar];
+    if (withStrip) {
+      const compact = b.cloneNode(true) as HTMLButtonElement;
+      compact.onclick = () => b.click();
+      strip.append(compact);
+      targets.push(compact.querySelector('strong')!);
+    }
     if (s.profileImageUrl?.startsWith('https://')) {
-      for (const target of [avatar, compact.querySelector('strong')!]) {
+      for (const target of targets) {
         const image = new Image();
         image.alt = '';
         image.onload = () => target.replaceChildren(image);
