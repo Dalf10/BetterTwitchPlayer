@@ -619,7 +619,7 @@ export class HlsDvrEngine {
   private isFmp4LiveStream = false;
   private disablePrefetchForSession = false;
   private sessionUsesProgressiveLoader = false;
-  private lastPromotedPrefetchUrl: string | null = null;
+  private lastPromotedPrefetchUrls: string[] = [];
   private levelParsingRecoveryCount = 0;
   private highForwardBufferTicks = 0;
   private lastUltraLowSnapAtMs = 0;
@@ -812,7 +812,7 @@ export class HlsDvrEngine {
     this.networkRetryCount = 0;
     this.isFmp4LiveStream = false;
     this.disablePrefetchForSession = false;
-    this.lastPromotedPrefetchUrl = null;
+    this.lastPromotedPrefetchUrls = [];
     this.levelParsingRecoveryCount = 0;
     this.highForwardBufferTicks = 0;
     this.lastUltraLowSnapAtMs = 0;
@@ -861,7 +861,7 @@ export class HlsDvrEngine {
     this.networkRetryCount = 0;
     this.isFmp4LiveStream = false;
     this.disablePrefetchForSession = false;
-    this.lastPromotedPrefetchUrl = null;
+    this.lastPromotedPrefetchUrls = [];
     this.levelParsingRecoveryCount = 0;
     this.highForwardBufferTicks = 0;
     this.lastUltraLowSnapAtMs = 0;
@@ -1330,6 +1330,15 @@ export class HlsDvrEngine {
     };
   }
 
+  // Same basis as Twitch's "latency to broadcaster": PROGRAM-DATE-TIME of the
+  // frame on screen against the wall clock, independent of playlist estimates.
+  private getWallclockLatencySeconds(): number | null {
+    if (this.mode !== 'live') return null;
+    const playing = this.hls?.playingDate?.getTime();
+    if (!playing || !Number.isFinite(playing)) return null;
+    return Math.max(0, (Date.now() - playing) / 1000);
+  }
+
   getStats(): PlayerStats {
     const dvrStats = this.ringBuffer.getStats();
     const timeline = this.getTimelineState();
@@ -1359,7 +1368,7 @@ export class HlsDvrEngine {
       mode: this.mode,
       bufferProfile: this.settings.bufferProfile,
       bufferLengthSeconds,
-      latencySeconds: timeline.latencySeconds,
+      latencySeconds: this.getWallclockLatencySeconds() ?? timeline.latencySeconds,
       dvrSegmentsCount: dvrStats.count,
       dvrDurationSeconds: dvrStats.durationSeconds,
       dvrMemoryBytes: dvrStats.totalBytes,
@@ -1813,14 +1822,12 @@ export class HlsDvrEngine {
                 ? promoteTwitchPrefetch(playlistText)
                 : playlistText;
             if (withPrefetch !== playlistText) {
-              const prefetchMatch = playlistText.match(
-                /^#EXT-X-TWITCH-PREFETCH:(.+)$/m
+              engine.lastPromotedPrefetchUrls = Array.from(
+                playlistText.matchAll(/^#EXT-X-TWITCH-PREFETCH:(.+)$/gm),
+                m => m[1].trim()
               );
-              engine.lastPromotedPrefetchUrl = prefetchMatch
-                ? prefetchMatch[1].trim()
-                : null;
             } else {
-              engine.lastPromotedPrefetchUrl = null;
+              engine.lastPromotedPrefetchUrls = [];
             }
             const normalizedText = normalizeTwitchTargetDuration(withPrefetch);
             const normalizedResponse =
@@ -2432,8 +2439,8 @@ export class HlsDvrEngine {
         data.details === Hls.ErrorDetails.LEVEL_PARSING_ERROR ||
         (data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR &&
           Boolean(
-            this.lastPromotedPrefetchUrl &&
-              data.frag?.url === this.lastPromotedPrefetchUrl
+            data.frag?.url &&
+              this.lastPromotedPrefetchUrls.includes(data.frag.url)
           )))
     ) {
       this.disablePrefetchForSession = true;

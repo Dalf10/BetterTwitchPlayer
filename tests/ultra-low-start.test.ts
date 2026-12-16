@@ -55,7 +55,7 @@ describe('initial ultra-low live playback', () => {
     hls.liveSyncPosition = 20;
     start.check();
     expect(play).not.toHaveBeenCalled();
-    ranges[0][1] = 20.6;
+    ranges[0][1] = 21;
     video.dispatchEvent(new Event('progress'));
     expect(video.currentTime).toBe(20);
     expect(play).toHaveBeenCalledTimes(1);
@@ -70,7 +70,7 @@ describe('initial ultra-low live playback', () => {
     expect(play).toHaveBeenCalledTimes(1);
   });
 
-  it.each([null, NaN, 18, 19.7])('starts immediately without seeking for target %s', target => {
+  it.each([null, NaN])('starts immediately without seeking for target %s', target => {
     const { video, play, hls, ready } = setup();
     hls.liveSyncPosition = target;
     ready();
@@ -107,5 +107,15 @@ describe('initial ultra-low live playback', () => {
     await Promise.resolve();
     expect(blocked).toHaveBeenCalledOnce();
     expect(video.style.opacity).toBe('');
+  });
+});
+
+describe('initial ultra-low live edge', () => {
+  it.each([18, 19.7])('starts one second behind the buffered edge for target %s', target => {
+    const { video, play, hls, ready } = setup();
+    hls.liveSyncPosition = target;
+    ready();
+    expect(video.currentTime).toBe(21.5);
+    expect(play).toHaveBeenCalledTimes(1);
   });
 });

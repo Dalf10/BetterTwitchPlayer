@@ -201,9 +201,9 @@ export function parseMediaPlaylistSegments(
 }
 
 /**
- * Promotes the first `#EXT-X-TWITCH-PREFETCH:` segment into a standard `#EXTINF`
- * entry and strips trailing prefetch hints so stock `hls.js` can pull the active
- * live chunk immediately (~2s lower latency) in ultra-low latency mode.
+ * Promotes every `#EXT-X-TWITCH-PREFETCH:` segment into a standard `#EXTINF`
+ * entry, so stock `hls.js` already has the next in-progress chunk queued, as
+ * Twitch's own player does: the CDN holds each request until data exists.
  */
 export function promoteTwitchPrefetch(m3u8Text: string): string {
   if (
@@ -228,17 +228,12 @@ export function promoteTwitchPrefetch(m3u8Text: string): string {
   }
 
   const output: string[] = [];
-  let promotedFirst = false;
-
   for (const line of lines) {
     if (line.startsWith('#EXT-X-TWITCH-PREFETCH:')) {
-      if (!promotedFirst) {
-        const uri = line.slice('#EXT-X-TWITCH-PREFETCH:'.length).trim();
-        if (uri && !lines.includes(uri)) {
-          output.push(`#EXTINF:${lastDuration},`);
-          output.push(uri);
-          promotedFirst = true;
-        }
+      const uri = line.slice('#EXT-X-TWITCH-PREFETCH:'.length).trim();
+      if (uri && !output.includes(uri)) {
+        output.push(`#EXTINF:${lastDuration},`);
+        output.push(uri);
       }
       continue;
     }

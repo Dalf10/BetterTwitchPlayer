@@ -3,6 +3,8 @@ import type Hls from 'hls.js';
 // Ignore small timing differences and keep some playable media after the seek.
 const MIN_ADVANCE_SECONDS = 0.35;
 const BUFFER_RESERVE_SECONDS = 0.5;
+// Distance from the buffered edge at start, matching Twitch's own player.
+const EDGE_GAP_SECONDS = 1;
 const MAX_WAIT_MS = 500;
 
 /**
@@ -50,16 +52,16 @@ export function prepareUltraLowStart(
     if (align && !ready && !expired) return;
     const current = video.currentTime;
     const target = hls.liveSyncPosition;
-    if (
-      align && ready && target !== null && Number.isFinite(target) &&
-      target - current >= MIN_ADVANCE_SECONDS
-    ) {
+    if (align && ready && target !== null && Number.isFinite(target)) {
       const ranges = video.buffered;
       for (let i = 0; i < ranges.length; i++) {
         if (ranges.start(i) > current || current >= ranges.end(i)) continue;
+        // The promoted prefetch chunks stream in as Twitch writes them, so the
+        // buffered end is the real live edge; liveSyncPosition sits ~2.5s behind it.
+        const edgeStart = ranges.end(i) - EDGE_GAP_SECONDS;
         const safeEnd = ranges.end(i) - BUFFER_RESERVE_SECONDS;
-        if (safeEnd < target && !expired) return;
-        const position = Math.min(target, safeEnd);
+        if (edgeStart < target && !expired) return;
+        const position = edgeStart >= target ? edgeStart : Math.min(target, safeEnd);
         if (position - current >= MIN_ADVANCE_SECONDS) {
           video.currentTime = position;
         }

@@ -399,7 +399,7 @@ describe('resolveSeekTarget', () => {
     }
   });
 
-  it('promotes the first EXT-X-TWITCH-PREFETCH segment and ignores stitched-ad playlists', () => {
+  it('promotes every EXT-X-TWITCH-PREFETCH segment and ignores stitched-ad playlists', () => {
     const rawPlaylist = [
       '#EXTM3U',
       '#EXT-X-TARGETDURATION:2',
@@ -411,7 +411,7 @@ describe('resolveSeekTarget', () => {
 
     const promoted = promoteTwitchPrefetch(rawPlaylist);
     expect(promoted).toContain('#EXTINF:2.000,\nhttps://cdn.example.com/seg-101.ts');
-    expect(promoted).not.toContain('seg-102.ts');
+    expect(promoted).toContain('#EXTINF:2.000,\nhttps://cdn.example.com/seg-102.ts');
     expect(promoted).not.toContain('#EXT-X-TWITCH-PREFETCH');
 
     const adPlaylist = [
@@ -526,7 +526,7 @@ describe('resolveSeekTarget', () => {
 
     const promotedFmp4 = promoteTwitchPrefetch(fmp4Playlist);
     expect(promotedFmp4).toContain('#EXTINF:2.000,\nhttps://cdn.example.com/seg-101.m4s');
-    expect(promotedFmp4).not.toContain('seg-102.m4s');
+    expect(promotedFmp4).toContain('#EXTINF:2.000,\nhttps://cdn.example.com/seg-102.m4s');
 
     const llHlsPartPlaylist = [
       '#EXTM3U',
