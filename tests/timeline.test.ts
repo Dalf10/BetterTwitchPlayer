@@ -499,4 +499,100 @@ describe('HybridTimeline', () => {
     timeline.destroy();
     container.remove();
   });
+
+  it('preserves long-VOD storyboard intervals >= 100s, supports columns/high quality, and handles seconds-based timedImages', () => {
+    // 6-hour VOD with 200 frames -> 108s interval (must NOT be divided by 1000)
+    const longVodJson = JSON.stringify([
+      {
+        quality: 'low',
+        width: 110,
+        height: 62,
+        count: 200,
+        rows: 10,
+        columns: 5,
+        interval: 108,
+        images: ['low-0.jpg', 'low-1.jpg', 'low-2.jpg', 'low-3.jpg'],
+      },
+      {
+        quality: 'high',
+        width: 220,
+        height: 124,
+        count: 200,
+        rows: 10,
+        columns: 5,
+        interval: 108,
+        images: ['high-0.jpg', 'high-1.jpg', 'high-2.jpg', 'high-3.jpg'],
+      },
+    ]);
+    const spec = parseTwitchStoryboardInfo(
+      longVodJson,
+      'https://vod-metro.twitch.tv/abc/storyboards/555-info.json'
+    );
+    expect(spec).not.toBeNull();
+    expect(spec?.intervalSeconds).toBe(108);
+    expect(spec?.sheets[0].url).toBe(
+      'https://vod-metro.twitch.tv/abc/storyboards/high-0.jpg'
+    );
+
+    // At 30 minutes (1800s) -> frameIndex = floor(1800 / 108) = 16 (row 3, col 1 on sheet 0)
+    expect(resolveStoryboardFrame(spec!, 1800)).toEqual({
+      kind: 'sprite',
+      url: 'https://vod-metro.twitch.tv/abc/storyboards/high-0.jpg',
+      cols: 5,
+      rows: 10,
+      col: 1,
+      row: 3,
+    });
+
+    // Seconds-based timedImages with start >= 100s must stay in seconds
+    const timedSecondsJson = JSON.stringify({
+      qualities: [
+        {
+          quality: 'default',
+          width: 160,
+          height: 90,
+          images: [
+            { path: '0.jpg', start: 0, duration: 60 },
+            { path: '1.jpg', start: 60, duration: 60 },
+            { path: '2.jpg', start: 120, duration: 60 },
+          ],
+        },
+      ],
+    });
+    const timedSpec = parseTwitchStoryboardInfo(
+      timedSecondsJson,
+      'https://vod-storyboards.twitch.tv/abc/storyboards/info.json'
+    );
+    expect(timedSpec).not.toBeNull();
+    expect(resolveStoryboardFrame(timedSpec!, 150)).toEqual({
+      kind: 'image',
+      url: 'https://vod-storyboards.twitch.tv/abc/storyboards/2.jpg',
+    });
+  });
+
+  it('derives storyboard interval from vodDurationSeconds when interval is omitted', () => {
+    const noIntervalJson = JSON.stringify({
+      template: 'storyboards/{id}.jpg',
+      files: [{ id: 'sheet-0' }, { id: 'sheet-1' }],
+      rows: 5,
+      columns: 5,
+      width: 160,
+      height: 90,
+    });
+    const spec = parseTwitchStoryboardInfo(
+      noIntervalJson,
+      'https://d1m7jfoe9zdc1j.cloudfront.net/abc/storyboards/777-info.json',
+      500
+    );
+    expect(spec).not.toBeNull();
+    expect(spec?.intervalSeconds).toBe(10);
+    expect(resolveStoryboardFrame(spec!, 275)).toEqual({
+      kind: 'sprite',
+      url: 'https://d1m7jfoe9zdc1j.cloudfront.net/abc/storyboards/storyboards/sheet-1.jpg',
+      cols: 5,
+      rows: 5,
+      col: 2,
+      row: 0,
+    });
+  });
 });

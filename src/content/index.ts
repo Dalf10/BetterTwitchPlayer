@@ -817,7 +817,15 @@ class BetterTwitchController {
             if (gen !== this.sessionGeneration || !this.previewProvider) {
               return;
             }
-            const spec = parseTwitchStoryboardInfo(text, storyboardUrl);
+            const vodLengthSeconds =
+              route.kind === 'vod'
+                ? (info as VodStreamInfo).lengthSeconds
+                : undefined;
+            const spec = parseTwitchStoryboardInfo(
+              text,
+              storyboardUrl,
+              vodLengthSeconds
+            );
             if (spec) {
               this.previewProvider.setStoryboard(spec);
             }

@@ -29,9 +29,16 @@ interface RawStoryboardImageObject {
   path?: string;
   rows?: number;
   cols?: number;
+  columns?: number;
   count?: number;
   start?: number;
   duration?: number;
+}
+
+interface RawStoryboardFileObject {
+  id?: string | number;
+  start?: number;
+  end?: number;
 }
 
 interface RawStoryboardEntry {
@@ -41,8 +48,11 @@ interface RawStoryboardEntry {
   count?: number;
   rows?: number;
   cols?: number;
+  columns?: number;
   interval?: number;
+  template?: string;
   images?: unknown;
+  files?: unknown;
 }
 
 interface RawQualitiesStoryboard {
@@ -61,8 +71,8 @@ const VOD_SCRUB_DEBOUNCE_MS = 120;
 const VOD_SCRUB_TIMEOUT_MS = 3500;
 const VOD_SCRUB_CACHE_LIMIT = 150;
 
-function normalizeTimeUnitSeconds(rawValue: number): number {
-  return rawValue >= 100 ? rawValue / 1000 : rawValue;
+function normalizeIntervalSeconds(rawValue: number): number {
+  return rawValue >= 1000 ? rawValue / 1000 : rawValue;
 }
 
 function resolveSheetUrl(rawPath: string, infoUrl: string): string | null {
@@ -107,20 +117,93 @@ function resolveTemplatedUrl(
 function parseSingleStoryboardEntry(
   raw: RawStoryboardEntry,
   infoUrl: string,
-  template?: string
+  template?: string,
+  vodDurationSeconds?: number
 ): { quality: string; spec: StoryboardSpec } | null {
   if (
     typeof raw.width !== 'number' ||
     raw.width <= 0 ||
     typeof raw.height !== 'number' ||
-    raw.height <= 0 ||
-    !Array.isArray(raw.images) ||
-    raw.images.length === 0
+    raw.height <= 0
   ) {
     return null;
   }
 
   const qualityStr = typeof raw.quality === 'string' ? raw.quality.trim() : '';
+  const rawCols =
+    typeof raw.cols === 'number' && raw.cols > 0
+      ? raw.cols
+      : typeof raw.columns === 'number' && raw.columns > 0
+        ? raw.columns
+        : undefined;
+
+  // Format: { template: "storyboards/{id}.jpg", files: [{ id, start, end }], rows, cols/columns, interval }
+  if (
+    (!Array.isArray(raw.images) || raw.images.length === 0) &&
+    Array.isArray(raw.files) &&
+    raw.files.length > 0 &&
+    typeof raw.rows === 'number' &&
+    raw.rows > 0 &&
+    typeof rawCols === 'number' &&
+    rawCols > 0
+  ) {
+    const fileTemplate =
+      typeof raw.template === 'string' ? raw.template : template;
+    if (fileTemplate) {
+      const sheets: StoryboardSheet[] = [];
+      for (let i = 0; i < raw.files.length; i++) {
+        const item = raw.files[i] as RawStoryboardFileObject;
+        if (!item || typeof item !== 'object' || item.id === undefined) {
+          continue;
+        }
+        const idStr = String(item.id);
+        const candidate = fileTemplate
+          .replace(/\{id\}|%\{id\}/g, encodeURIComponent(idStr))
+          .replace(/\{index\}|%\{index\}/g, String(i));
+        const url = resolveSheetUrl(candidate, infoUrl);
+        if (!url) {
+          continue;
+        }
+        sheets.push({
+          url,
+          rows: raw.rows,
+          cols: rawCols,
+          count: raw.rows * rawCols,
+        });
+      }
+      if (sheets.length > 0) {
+        const summedCount = sheets.reduce((acc, s) => acc + s.count, 0);
+        const totalCount =
+          typeof raw.count === 'number' && raw.count > 0
+            ? Math.min(raw.count, summedCount)
+            : summedCount;
+        const intervalSeconds =
+          typeof raw.interval === 'number' && raw.interval > 0
+            ? normalizeIntervalSeconds(raw.interval)
+            : typeof vodDurationSeconds === 'number' &&
+                vodDurationSeconds > 0 &&
+                totalCount > 0
+              ? vodDurationSeconds / totalCount
+              : 0;
+        if (intervalSeconds > 0) {
+          return {
+            quality: qualityStr.toLowerCase(),
+            spec: {
+              width: raw.width,
+              height: raw.height,
+              intervalSeconds,
+              totalCount,
+              sheets,
+            },
+          };
+        }
+      }
+    }
+  }
+
+  if (!Array.isArray(raw.images) || raw.images.length === 0) {
+    return null;
+  }
 
   const firstObj = raw.images[0];
   if (
@@ -130,6 +213,9 @@ function parseSingleStoryboardEntry(
     typeof (firstObj as RawStoryboardImageObject).start === 'number' &&
     typeof (firstObj as RawStoryboardImageObject).duration === 'number'
   ) {
+    const firstDuration = (firstObj as RawStoryboardImageObject).duration as number;
+    const isMilliseconds = firstDuration >= 1000;
+    const scale = isMilliseconds ? 1 / 1000 : 1;
     const timedImages: TimedStoryboardImage[] = [];
     for (const item of raw.images) {
       if (!item || typeof item !== 'object') {
@@ -150,8 +236,8 @@ function parseSingleStoryboardEntry(
       }
       timedImages.push({
         url,
-        startSeconds: Math.max(0, normalizeTimeUnitSeconds(obj.start)),
-        durationSeconds: Math.max(0.1, normalizeTimeUnitSeconds(obj.duration)),
+        startSeconds: Math.max(0, obj.start * scale),
+        durationSeconds: Math.max(0.1, obj.duration * scale),
       });
     }
     if (timedImages.length > 0) {
@@ -169,11 +255,6 @@ function parseSingleStoryboardEntry(
     }
   }
 
-  if (typeof raw.interval !== 'number' || raw.interval <= 0) {
-    return null;
-  }
-
-  const intervalSeconds = normalizeTimeUnitSeconds(raw.interval);
   const sheets: StoryboardSheet[] = [];
 
   for (const item of raw.images) {
@@ -181,8 +262,8 @@ function parseSingleStoryboardEntry(
       if (
         typeof raw.rows !== 'number' ||
         raw.rows <= 0 ||
-        typeof raw.cols !== 'number' ||
-        raw.cols <= 0
+        typeof rawCols !== 'number' ||
+        rawCols <= 0
       ) {
         continue;
       }
@@ -193,8 +274,8 @@ function parseSingleStoryboardEntry(
       sheets.push({
         url,
         rows: raw.rows,
-        cols: raw.cols,
-        count: raw.rows * raw.cols,
+        cols: rawCols,
+        count: raw.rows * rawCols,
       });
     } else if (item && typeof item === 'object') {
       const obj = item as RawStoryboardImageObject;
@@ -207,7 +288,12 @@ function parseSingleStoryboardEntry(
               ? obj.path
               : '';
       const rows = typeof obj.rows === 'number' && obj.rows > 0 ? obj.rows : raw.rows;
-      const cols = typeof obj.cols === 'number' && obj.cols > 0 ? obj.cols : raw.cols;
+      const cols =
+        typeof obj.cols === 'number' && obj.cols > 0
+          ? obj.cols
+          : typeof obj.columns === 'number' && obj.columns > 0
+            ? obj.columns
+            : rawCols;
       if (!path || typeof rows !== 'number' || rows <= 0 || typeof cols !== 'number' || cols <= 0) {
         continue;
       }
@@ -231,6 +317,19 @@ function parseSingleStoryboardEntry(
       ? Math.min(raw.count, summedCount)
       : summedCount;
 
+  const intervalSeconds =
+    typeof raw.interval === 'number' && raw.interval > 0
+      ? normalizeIntervalSeconds(raw.interval)
+      : typeof vodDurationSeconds === 'number' &&
+          vodDurationSeconds > 0 &&
+          totalCount > 0
+        ? vodDurationSeconds / totalCount
+        : 0;
+
+  if (intervalSeconds <= 0) {
+    return null;
+  }
+
   return {
     quality: qualityStr.toLowerCase(),
     spec: {
@@ -246,11 +345,12 @@ function parseSingleStoryboardEntry(
 /**
  * Parses a Twitch VOD storyboard `-info.json` payload (array-of-qualities,
  * object sheet-list, or `{ qualities: [...] }` timed-images formats) and selects
- * a default/medium/low quality specification with resolved absolute URLs.
+ * a default/medium/high/low quality specification with resolved absolute URLs.
  */
 export function parseTwitchStoryboardInfo(
   jsonText: string,
-  infoUrl: string
+  infoUrl: string,
+  vodDurationSeconds?: number
 ): StoryboardSpec | null {
   let parsed: unknown;
   try {
@@ -284,7 +384,8 @@ export function parseTwitchStoryboardInfo(
     const entry = parseSingleStoryboardEntry(
       item as RawStoryboardEntry,
       infoUrl,
-      template
+      template,
+      vodDurationSeconds
     );
     if (entry) {
       validSpecs.push(entry);
@@ -298,6 +399,7 @@ export function parseTwitchStoryboardInfo(
   const preferred =
     validSpecs.find((entry) => entry.quality === 'default') ??
     validSpecs.find((entry) => entry.quality === 'medium') ??
+    validSpecs.find((entry) => entry.quality === 'high') ??
     validSpecs.find((entry) => entry.quality === 'low') ??
     validSpecs[0];
 
@@ -442,7 +544,11 @@ export class VodFrameScrubber {
   private canvas: HTMLCanvasElement | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  private manifestReady = false;
+  private pendingBucket: number | null = null;
   private inFlightBucket: number | null = null;
+  private inFlightTargetSec = 0;
+  private reseekAttempted = false;
   private pendingOnReady: (() => void) | null = null;
   private destroyed = false;
 
@@ -517,7 +623,17 @@ export class VodFrameScrubber {
     video.playsInline = true;
     video.crossOrigin = 'anonymous';
     video.preload = 'auto';
-    video.style.display = 'none';
+    // Keep attached offscreen (not display:none) so Chromium always decodes
+    // and updates video frames on seeks.
+    video.style.position = 'fixed';
+    video.style.left = '-9999px';
+    video.style.top = '-9999px';
+    video.style.width = `${SNAPSHOT_WIDTH}px`;
+    video.style.height = `${SNAPSHOT_HEIGHT}px`;
+    video.style.opacity = '0';
+    video.style.pointerEvents = 'none';
+    video.setAttribute('aria-hidden', 'true');
+    (document.body ?? document.documentElement)?.appendChild(video);
 
     const hls = new Hls({
       enableWorker: true,
@@ -528,6 +644,8 @@ export class VodFrameScrubber {
       backBufferLength: 0,
     });
 
+    hls.on(Hls.Events.MANIFEST_PARSED, this.handleManifestParsed);
+    video.addEventListener('loadedmetadata', this.handleLoadedMetadata);
     video.addEventListener('seeked', this.handleSeeked);
     video.addEventListener('loadeddata', this.handleSeeked);
     hls.attachMedia(video);
@@ -535,6 +653,44 @@ export class VodFrameScrubber {
 
     this.video = video;
     this.hls = hls;
+  }
+
+  private readonly handleManifestParsed = (): void => {
+    if (this.destroyed) {
+      return;
+    }
+    this.manifestReady = true;
+    if (this.pendingBucket !== null) {
+      const nextBucket = this.pendingBucket;
+      this.pendingBucket = null;
+      this.loadBucketFrame(nextBucket);
+    }
+  };
+
+  private readonly handleLoadedMetadata = (): void => {
+    if (this.destroyed || this.inFlightBucket === null || !this.video) {
+      return;
+    }
+    const clampedTarget = this.clampTargetSeconds(this.inFlightTargetSec);
+    this.inFlightTargetSec = clampedTarget;
+    if (Math.abs(this.video.currentTime - clampedTarget) > 0.5) {
+      try {
+        this.video.currentTime = clampedTarget;
+      } catch {
+        // Ignore seek errors while media is initializing.
+      }
+    }
+  };
+
+  private clampTargetSeconds(targetSec: number): number {
+    if (
+      this.video &&
+      Number.isFinite(this.video.duration) &&
+      this.video.duration > 0
+    ) {
+      return Math.max(0, Math.min(this.video.duration - 0.5, targetSec));
+    }
+    return Math.max(0, targetSec);
   }
 
   private loadBucketFrame(bucket: number): void {
@@ -547,16 +703,27 @@ export class VodFrameScrubber {
       return;
     }
 
+    // Do not call hls.startLoad() before MANIFEST_PARSED: hls.js ignores the
+    // startPosition argument prior to manifest parsing and defaults to t=0.
+    if (!this.manifestReady) {
+      this.pendingBucket = bucket;
+      return;
+    }
+
     if (this.timeoutTimer !== null) {
       clearTimeout(this.timeoutTimer);
       this.timeoutTimer = null;
     }
 
+    const targetSec = this.clampTargetSeconds(bucket * VOD_SCRUB_BUCKET_SECONDS);
     this.inFlightBucket = bucket;
-    const targetSec = bucket * VOD_SCRUB_BUCKET_SECONDS;
+    this.inFlightTargetSec = targetSec;
+    this.reseekAttempted = false;
     try {
-      this.video.currentTime = targetSec;
       this.hls.startLoad(targetSec);
+      if (this.video.readyState >= 1) {
+        this.video.currentTime = targetSec;
+      }
     } catch {
       this.inFlightBucket = null;
       return;
@@ -571,6 +738,11 @@ export class VodFrameScrubber {
         } catch {
           // Ignore stopLoad errors.
         }
+        if (this.pendingBucket !== null && !this.destroyed) {
+          const nextBucket = this.pendingBucket;
+          this.pendingBucket = null;
+          this.loadBucketFrame(nextBucket);
+        }
       }
     }, VOD_SCRUB_TIMEOUT_MS);
   }
@@ -580,9 +752,27 @@ export class VodFrameScrubber {
       this.destroyed ||
       this.inFlightBucket === null ||
       !this.video ||
+      this.video.seeking ||
       this.video.readyState < 2 ||
       this.video.videoWidth <= 0
     ) {
+      return;
+    }
+
+    const expectedSec = this.clampTargetSeconds(this.inFlightTargetSec);
+    this.inFlightTargetSec = expectedSec;
+    const drift = Math.abs(this.video.currentTime - expectedSec);
+    if (drift > VOD_SCRUB_BUCKET_SECONDS) {
+      // Never cache a stale frame (such as t=0 on initial loadeddata) under a
+      // different timestamp bucket; re-seek once to the intended target.
+      if (!this.reseekAttempted) {
+        this.reseekAttempted = true;
+        try {
+          this.video.currentTime = expectedSec;
+        } catch {
+          // Ignore seek errors.
+        }
+      }
       return;
     }
 
@@ -622,6 +812,12 @@ export class VodFrameScrubber {
         // Ignore stopLoad errors.
       }
       this.pendingOnReady?.();
+
+      if (this.pendingBucket !== null && !this.destroyed) {
+        const nextBucket = this.pendingBucket;
+        this.pendingBucket = null;
+        this.loadBucketFrame(nextBucket);
+      }
     } catch {
       this.inFlightBucket = null;
     }
@@ -641,7 +837,13 @@ export class VodFrameScrubber {
       clearTimeout(this.timeoutTimer);
       this.timeoutTimer = null;
     }
+    if (this.hls) {
+      this.hls.off(Hls.Events.MANIFEST_PARSED, this.handleManifestParsed);
+      this.hls.destroy();
+      this.hls = null;
+    }
     if (this.video) {
+      this.video.removeEventListener('loadedmetadata', this.handleLoadedMetadata);
       this.video.removeEventListener('seeked', this.handleSeeked);
       this.video.removeEventListener('loadeddata', this.handleSeeked);
       this.video.removeAttribute('src');
@@ -649,13 +851,11 @@ export class VodFrameScrubber {
       this.video.remove();
       this.video = null;
     }
-    if (this.hls) {
-      this.hls.destroy();
-      this.hls = null;
-    }
     this.cache.clear();
     this.pendingOnReady = null;
     this.inFlightBucket = null;
+    this.pendingBucket = null;
+    this.manifestReady = false;
   }
 }
 
@@ -673,6 +873,11 @@ export class TimelinePreviewProvider {
 
   public setStoryboard(spec: StoryboardSpec | null): void {
     this.storyboard = spec;
+    if (spec) {
+      this.vodScrubber?.destroy();
+      this.vodScrubber = null;
+      this.onFrameReady?.();
+    }
   }
 
   public setOnFrameReady(cb: (() => void) | null): void {
