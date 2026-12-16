@@ -47,20 +47,20 @@
               id="btp-target-input"
               class="btp-search-input"
               type="text"
-              placeholder="es. dario_moccia o twitch.tv/videos/123456"
-              aria-label="Canale Twitch o URL VOD"
+              placeholder="Cerca canali, categorie o incolla link Twitch/VOD"
+              aria-label="Cerca canali, categorie o URL Twitch"
               autocomplete="off"
               autocapitalize="none"
               autocorrect="off"
               spellcheck="false"
-              enterkeyhint="go"
+              enterkeyhint="search"
             />
             <button
               id="btp-launch-btn"
               class="btp-launch-btn"
               type="submit"
             >
-              Guarda
+              Cerca
             </button>
           </div>
           <p
@@ -72,6 +72,35 @@
         </form>
 
         <div class="btp-topbar-actions">
+          <div id="btp-auth-area" class="btp-auth-area">
+            <a
+              id="btp-login-btn"
+              class="btp-login-btn"
+              href="/api/auth/login"
+            >
+              Accedi con Twitch
+            </a>
+            <div id="btp-user-pill" class="btp-user-pill" hidden>
+              <img
+                id="btp-user-avatar"
+                class="btp-user-avatar"
+                src=""
+                alt=""
+                width="24"
+                height="24"
+              />
+              <span id="btp-user-name" class="btp-user-name"></span>
+              <button
+                id="btp-logout-btn"
+                class="btp-logout-btn"
+                type="button"
+                title="Disconnetti account Twitch"
+              >
+                Esci
+              </button>
+            </div>
+          </div>
+
           <button
             id="btp-settings-btn"
             class="btp-header-btn"
@@ -112,60 +141,78 @@
 
           <div id="btp-empty-state" class="btp-empty-state">
             <div class="btp-empty-card">
-              <div class="btp-empty-header">
-                <span class="btp-brand-icon btp-brand-icon-lg" aria-hidden="true">
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-                    <rect x="4" y="6" width="3" height="12" rx="1.2" fill="currentColor" />
-                    <path d="M10 6.5L20 12L10 17.5V6.5Z" fill="currentColor" />
-                  </svg>
-                </span>
-                <div>
-                  <h1 class="btp-empty-title">BetterTwitchPlayer</h1>
-                  <p class="btp-empty-subtitle">
-                    HLS anti-lag · DVR in RAM · Live-to-VOD rewind · Ad-Swap · Chat 7TV
-                  </p>
+              <div class="btp-hub-top">
+                <div class="btp-empty-header">
+                  <span class="btp-brand-icon btp-brand-icon-lg" aria-hidden="true">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                      <rect x="4" y="6" width="3" height="12" rx="1.2" fill="currentColor" />
+                      <path d="M10 6.5L20 12L10 17.5V6.5Z" fill="currentColor" />
+                    </svg>
+                  </span>
+                  <div>
+                    <h1 class="btp-empty-title">BetterTwitchPlayer</h1>
+                    <p class="btp-empty-subtitle">
+                      HLS anti-lag · DVR in RAM · Live-to-VOD rewind · Ad-Swap · Chat 7TV
+                    </p>
+                  </div>
+                </div>
+
+                <div class="btp-install-actions" aria-label="Installazione app ed estensione">
+                  <button
+                    id="btp-install-pwa-btn"
+                    class="btp-install-btn btp-install-btn-primary"
+                    type="button"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="currentColor"
+                        d="M17 1.01 7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14zm-4.2-5.76V8h-1.6v5.24L9.1 11.1 8 12.2l4 4 4-4-1.1-1.1-2.1 2.14z"
+                      />
+                    </svg>
+                    <span id="btp-install-pwa-label">Aggiungi Web App</span>
+                  </button>
+                  <button
+                    id="btp-install-ext-btn"
+                    class="btp-install-btn btp-install-btn-secondary"
+                    type="button"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="currentColor"
+                        d="M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5a2.5 2.5 0 0 0-5 0V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7s2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5a2.5 2.5 0 0 0 0-5z"
+                      />
+                    </svg>
+                    <span>Aggiungi Estensione</span>
+                  </button>
                 </div>
               </div>
 
-              <div class="btp-install-actions" aria-label="Installazione app ed estensione">
+              <div
+                id="btp-auth-error-banner"
+                class="btp-auth-error-banner"
+                role="alert"
+                hidden
+              >
+                <span id="btp-auth-error-text"></span>
                 <button
-                  id="btp-install-pwa-btn"
-                  class="btp-install-btn btp-install-btn-primary"
+                  id="btp-auth-error-close"
+                  class="btp-text-link-btn"
                   type="button"
                 >
-                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      fill="currentColor"
-                      d="M17 1.01 7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14zm-4.2-5.76V8h-1.6v5.24L9.1 11.1 8 12.2l4 4 4-4-1.1-1.1-2.1 2.14z"
-                    />
-                  </svg>
-                  <span id="btp-install-pwa-label">Aggiungi Web App</span>
-                </button>
-                <button
-                  id="btp-install-ext-btn"
-                  class="btp-install-btn btp-install-btn-secondary"
-                  type="button"
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      fill="currentColor"
-                      d="M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5a2.5 2.5 0 0 0-5 0V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7s2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5a2.5 2.5 0 0 0 0-5z"
-                    />
-                  </svg>
-                  <span>Aggiungi Estensione</span>
+                  Chiudi
                 </button>
               </div>
 
               <form id="btp-landing-form" class="btp-landing-form" novalidate>
                 <label class="btp-landing-label" for="btp-landing-input">
-                  Inserisci un canale Twitch o un link VOD
+                  Apri subito un canale, un link VOD oppure cerca su Twitch
                 </label>
                 <div class="btp-landing-row">
                   <input
                     id="btp-landing-input"
                     class="btp-landing-input"
                     type="text"
-                    placeholder="es. dario_moccia oppure twitch.tv/videos/123456?t=1h2m"
+                    placeholder="es. dario_moccia, twitch.tv/videos/123456?t=1h2m o nome gioco"
                     autocomplete="off"
                     autocapitalize="none"
                     autocorrect="off"
@@ -173,7 +220,7 @@
                     enterkeyhint="go"
                   />
                   <button class="btp-landing-submit" type="submit">
-                    Avvia stream
+                    Avvia / Cerca
                   </button>
                 </div>
                 <p
@@ -201,6 +248,107 @@
                 </div>
                 <div id="btp-landing-recents" class="btp-recent-list"></div>
               </div>
+
+              <section id="btp-browse-hub" class="btp-browse-hub" aria-label="Esplora Twitch">
+                <div class="btp-browse-toolbar">
+                  <div id="btp-browse-tabs" class="btp-browse-tabs" role="tablist">
+                    <button
+                      id="btp-tab-followed"
+                      class="btp-browse-tab"
+                      type="button"
+                      role="tab"
+                      data-browse-tab="followed"
+                      aria-selected="false"
+                    >
+                      Seguiti
+                    </button>
+                    <button
+                      id="btp-tab-top-streams"
+                      class="btp-browse-tab"
+                      type="button"
+                      role="tab"
+                      data-browse-tab="top-streams"
+                      aria-selected="true"
+                    >
+                      Sfoglia Live
+                    </button>
+                    <button
+                      id="btp-tab-categories"
+                      class="btp-browse-tab"
+                      type="button"
+                      role="tab"
+                      data-browse-tab="categories"
+                      aria-selected="false"
+                    >
+                      Categorie
+                    </button>
+                    <button
+                      id="btp-tab-search"
+                      class="btp-browse-tab"
+                      type="button"
+                      role="tab"
+                      data-browse-tab="search"
+                      aria-selected="false"
+                      hidden
+                    >
+                      Ricerca
+                    </button>
+                  </div>
+
+                  <div class="btp-browse-controls">
+                    <div id="btp-category-filter" class="btp-category-filter" hidden>
+                      <span id="btp-category-filter-name" class="btp-category-filter-name"></span>
+                      <button
+                        id="btp-category-filter-clear"
+                        class="btp-category-filter-clear"
+                        type="button"
+                        aria-label="Rimuovi filtro categoria"
+                      >
+                        ×
+                      </button>
+                    </div>
+                    <button
+                      id="btp-browse-refresh-btn"
+                      class="btp-info-btn"
+                      type="button"
+                      title="Aggiorna lista"
+                    >
+                      Aggiorna
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  id="btp-followed-login-cta"
+                  class="btp-followed-login-cta"
+                  hidden
+                >
+                  <div>
+                    <h2 class="btp-cta-title">Vedi i tuoi canali seguiti live</h2>
+                    <p class="btp-cta-desc">
+                      Accedi con il tuo account Twitch per vedere subito chi è in diretta tra i canali che segui e aprirli con player anti-lag, DVR e chat 7TV.
+                    </p>
+                  </div>
+                  <a class="btp-btn-primary" href="/api/auth/login">
+                    Accedi con Twitch
+                  </a>
+                </div>
+
+                <div
+                  id="btp-search-direct-row"
+                  class="btp-search-direct-row"
+                  hidden
+                >
+                  <button
+                    id="btp-search-direct-btn"
+                    class="btp-btn-secondary"
+                    type="button"
+                  ></button>
+                </div>
+
+                <div id="btp-browse-status" class="btp-browse-status" hidden></div>
+                <div id="btp-browse-grid" class="btp-browse-grid"></div>
+              </section>
 
               <div class="btp-empty-footer">
                 <span class="btp-empty-hint">
@@ -251,6 +399,7 @@
                   Torna alla home
                 </button>
               </div>
+              <div id="btp-offline-vods" class="btp-offline-vods" hidden></div>
             </div>
           </div>
         </section>
@@ -292,6 +441,20 @@
               Apri su Twitch
             </a>
           </div>
+        </section>
+
+        <section
+          id="btp-channel-vods"
+          class="btp-channel-vods"
+          aria-label="VOD recenti del canale"
+          hidden
+        >
+          <div class="btp-channel-vods-header">
+            <h3 id="btp-channel-vods-title" class="btp-channel-vods-title">
+              VOD recenti
+            </h3>
+          </div>
+          <div id="btp-channel-vods-grid" class="btp-vod-grid"></div>
         </section>
       </main>
     </div>
