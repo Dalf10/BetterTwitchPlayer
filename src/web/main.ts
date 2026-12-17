@@ -3012,7 +3012,15 @@ class BetterTwitchWebApp {
         }
         const enriched = this.enrichChatMessage(msg);
         appendMessage(enriched,this.badges);
-        this.ui.pushChatMessage(enriched);
+        const keys = enriched.webBadgeKeys;
+        if (keys?.length && this.badges) {
+          const pendingBadges = this.badges.then(map =>
+            keys.map(key => map[key]).filter(badge => badge?.src.startsWith('https://'))
+          );
+          this.ui.pushChatMessage({ ...enriched, pendingBadges });
+        } else {
+          this.ui.pushChatMessage(enriched);
+        }
       },
       onClear: () => {
         if (gen !== this.sessionGeneration || !this.ui) {

@@ -421,22 +421,29 @@ export class ChatOverlay {
       ? 'btp-chat-msg btp-chat-action'
       : 'btp-chat-msg';
 
-    for (const badge of msg.badges) {
-      if (!isAllowedImageUrl(badge.src)) {
-        continue;
-      }
-      const badgeImg = document.createElement('img');
-      badgeImg.className = 'btp-chat-badge';
-      badgeImg.src = badge.src;
-      badgeImg.alt = badge.alt;
-      msgEl.appendChild(badgeImg);
-    }
-
     const authorEl = document.createElement('span');
+    msgEl.appendChild(authorEl);
+    function insertBadges(badges: ChatMessage['badges']) {
+      for (const badge of badges) {
+        if (!isAllowedImageUrl(badge.src)) {
+          continue;
+        }
+        const badgeImg = document.createElement('img');
+        badgeImg.className = 'btp-chat-badge';
+        badgeImg.src = badge.src;
+        badgeImg.alt = badge.alt;
+        badgeImg.title = badge.alt;
+        badgeImg.onerror = () => badgeImg.remove();
+        authorEl.before(badgeImg);
+      }
+    }
+    insertBadges(msg.badges);
+    void msg.pendingBadges?.then(badges => {
+      if (!this.destroyed && msgEl.parentElement) insertBadges(badges);
+    });
     authorEl.className = 'btp-chat-author';
     authorEl.textContent = msg.author;
     authorEl.style.color = resolveTwitchUsernameColor(msg.author, msg.authorColor);
-    msgEl.appendChild(authorEl);
 
     msgEl.appendChild(document.createTextNode(msg.isAction ? ' ' : ': '));
 

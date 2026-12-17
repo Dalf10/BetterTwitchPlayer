@@ -260,6 +260,21 @@ describe('ChatOverlay', () => {
     document.body.replaceChildren();
   });
 
+  it('inserts delayed badges before the author without delaying the message', async () => {
+    const host = document.createElement('div');
+    const overlay = new ChatOverlay(host, makeSettings({ chatOverlayStyle: 'transparent' }));
+    const pendingBadges = Promise.resolve([
+      { src: 'https://example.test/mod', alt: 'Mod' },
+      { src: 'https://example.test/sub', alt: 'Sub' },
+    ]);
+    overlay.pushMessage(makeMessage('1', 'Ciao', { pendingBadges }));
+    expect(host.textContent).toContain('Tester: Ciao');
+    await pendingBadges;
+    expect([...host.querySelectorAll('img')].map(img => img.alt)).toEqual(['Mod', 'Sub']);
+    expect(host.querySelector('img + img + .btp-chat-author')).toBeTruthy();
+    overlay.destroy();
+  });
+
   it('handles off mode by hiding, ignoring messages, and clearing when switched to off', () => {
     const host = document.createElement('div');
     const overlay = new ChatOverlay(

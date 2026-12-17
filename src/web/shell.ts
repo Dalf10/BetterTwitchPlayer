@@ -366,7 +366,7 @@ function fillChannelList(list: HTMLElement, title: string, streams: HelixStreamI
 
 type BadgeMap = Record<string,import('../shared/types').ChatBadge>;
 
-export function appendMessage(msg: ChatMessage & {webBadgeKeys?:string[]}, catalog?: Promise<BadgeMap>) {
+export function appendMessage(msg: ChatMessage, catalog?: Promise<BadgeMap>) {
   const log = byId('messages');
   const follow = log.scrollHeight - log.clientHeight - log.scrollTop < 50;
   const p = document.createElement('p');

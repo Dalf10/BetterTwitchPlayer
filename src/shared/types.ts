@@ -33,6 +33,8 @@ export interface ChatMessage {
   author: string;
   authorColor: string;
   badges: ChatBadge[];
+  webBadgeKeys?: string[];
+  pendingBadges?: Promise<ChatBadge[]>;
   fragments: ChatFragment[];
   isAction?: boolean;
 }
