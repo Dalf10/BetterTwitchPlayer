@@ -1,6 +1,7 @@
 import type { BackgroundRequest, BackgroundResponse } from '../shared/types.js';
 import { fetch7TvEmotes } from './seventv-api.js';
 import {
+  fetchChatBadges,
   fetchBackupLivePlaylist,
   fetchFullLiveStreamInfo,
   fetchFullVodStreamInfo,
@@ -28,6 +29,7 @@ function isBackgroundRequest(message: unknown): message is BackgroundRequest {
     type === 'FETCH_VOD_PLAYLIST' ||
     type === 'FETCH_VOD_STREAM' ||
     type === 'FETCH_BACKUP_LIVE_PLAYLIST' ||
+    type === 'FETCH_CHAT_BADGES' ||
     type === 'FETCH_7TV_EMOTES' ||
     type === 'FETCH_VOD_COMMENTS' ||
     type === 'FETCH_TEXT'
@@ -76,6 +78,8 @@ export async function handleBackgroundRequest(
         );
         return { ok: true, data };
       }
+      case 'FETCH_CHAT_BADGES':
+        return { ok: true, data: await fetchChatBadges(req.channel) };
       case 'FETCH_7TV_EMOTES': {
         const data = await fetch7TvEmotes(req.twitchUserId);
         return { ok: true, data };

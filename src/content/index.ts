@@ -1,3 +1,5 @@
+import { withChatBadges, type BadgeCatalog } from '../shared/chat-badges';
+import { ChatBadgeFallback } from './chat-badge-fallback';
 import { HlsDvrEngine } from '../player/hls-dvr-engine';
 import { VideoAudioProcessor } from '../player/audio-processor';
 import {
@@ -731,12 +733,16 @@ class BetterTwitchController {
     const engine = new HlsDvrEngine(videoElement, this.settings);
     engine.setStreamContext(authToken, supportedCodecs);
 
+    const badgeFallback = new ChatBadgeFallback();
+    const loadBadges = (channel: string) =>
+      requestBackground<BadgeCatalog>({ type: 'FETCH_CHAT_BADGES', channel }).catch(() => ({}));
+    let catalog = route.kind === 'live' ? loadBadges(route.channel) : undefined;
     const chatHistory = new ChatHistorySync({
       onEmit: (msg) => {
         if (gen !== this.sessionGeneration || !this.ui) {
           return;
         }
-        this.ui.pushChatMessage(this.enrichChatMessage(msg));
+        this.ui.pushChatMessage(withChatBadges(this.enrichChatMessage(msg), catalog));
       },
       onClear: () => {
         if (gen !== this.sessionGeneration || !this.ui) {
@@ -783,6 +789,7 @@ class BetterTwitchController {
               author: c.author,
               authorColor: c.authorColor,
               badges: [],
+              badgeKeys: c.badgeKeys,
               fragments: applyThirdPartyEmotes(c.fragments, this.emoteMap),
             }));
             this.chatHistory.mergeHistoricalMessages(converted);
@@ -825,9 +832,6 @@ class BetterTwitchController {
       if (gen !== this.sessionGeneration || !this.chatHistory) {
         return;
       }
-      if (this.seenChatIds.has(rawMsg.id)) {
-        return;
-      }
 
       const plainText = rawMsg.fragments
         .map((f) => (f.type === 'text' ? f.text : f.alt))
@@ -835,6 +839,8 @@ class BetterTwitchController {
         .trim();
       const sig = `${rawMsg.author.toLowerCase()}:${plainText}`;
       const now = Date.now();
+      badgeFallback.observe(rawMsg, sig);
+      if (this.seenChatIds.has(rawMsg.id)) return;
       const prevTs = this.recentChatSignatures.get(sig);
       if (prevTs !== undefined && now - prevTs < 3000) {
         this.seenChatIds.add(rawMsg.id);
@@ -857,6 +863,7 @@ class BetterTwitchController {
         }
       }
 
+      badgeFallback.track(rawMsg, sig);
       const timestampedMsg: ChatMessage =
         this.isStandaloneVodSession && this.engine
           ? {
@@ -973,6 +980,7 @@ class BetterTwitchController {
         return;
       }
 
+      if (!catalog && info.channel) catalog = loadBadges(info.channel);
       if (info.channelUserId) {
         this.load7TvEmotes(info.channelUserId, gen);
       }

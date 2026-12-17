@@ -171,6 +171,7 @@ export function parseIrcPrivmsg(rawLine: string): ChatMessage | null {
     author,
     authorColor,
     badges: [],
+    badgeKeys: tags.badges?.split(',').filter(Boolean) ?? [],
     fragments,
     isAction,
   };

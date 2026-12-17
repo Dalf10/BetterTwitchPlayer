@@ -7,7 +7,7 @@ import { runInNewContext } from 'node:vm';
 import { expect, it } from 'vitest';
 import { parseIrcPrivmsg } from '../content/twitch-irc-chat';
 
-it('keeps IRC badges for the built web sidebar without changing overlay or extension badges', async () => {
+it('keeps IRC badge keys in both the extension and the built web sidebar', async () => {
   // Use the real --web build with an isolated entry point so tests never replace dist-web.
   const cwd = mkdtempSync(join(tmpdir(), 'btp-badges-'));
   const log = document.createElement('div');
@@ -42,10 +42,11 @@ it('keeps IRC badges for the built web sidebar without changing overlay or exten
     const context = {document,Image,line,catalog};
     runInNewContext(readFileSync(join(cwd,'dist-web/app.js'),'utf8'), context);
     await catalog;
+    await Promise.resolve();
     expect([...log.querySelectorAll('img')].map(img => img.alt)).toEqual(['Mod','6 mesi']);
     expect(log.querySelector('img + img + b')?.textContent.trim()).toBe('Ada');
     expect(context.overlayBadges).toEqual([]);
-    expect(parseIrcPrivmsg(line)).not.toHaveProperty('webBadgeKeys');
+    expect(parseIrcPrivmsg(line).badgeKeys).toEqual(['moderator/1','subscriber/6']);
   } finally {
     log.remove();
     rmSync(cwd,{recursive:true,force:true});

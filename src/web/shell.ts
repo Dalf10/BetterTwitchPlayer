@@ -1,3 +1,4 @@
+import { withChatBadges } from '../shared/chat-badges';
 import type { ChatMessage } from '../shared/types';
 import { searchTwitch, type HelixStreamItem, type HelixGameItem } from './twitch-client';
 
@@ -386,11 +387,9 @@ export function appendMessage(msg: ChatMessage, catalog?: Promise<BadgeMap>) {
   }
   p.append(author);
   insertBadges(msg.badges || []);
-  if (msg.webBadgeKeys?.length && catalog) {
-    void catalog.then(map => {
-      if (p.isConnected) insertBadges(msg.webBadgeKeys!.map(key => map[key]));
-    });
-  }
+  void withChatBadges(msg, catalog).pendingBadges?.then(badges => {
+    if (p.isConnected) insertBadges(badges);
+  });
   for (const f of msg.fragments) {
     if (f.type === 'text') p.append(f.text);
     else if (f.src.startsWith('https://')) {

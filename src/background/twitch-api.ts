@@ -747,3 +747,22 @@ export async function fetchVodCommentsAtOffset(
 
   return comments;
 }
+
+export async function fetchChatBadges(channel: string) {
+  type Badge = { setID: string; version: string; title: string; imageURL: string };
+  const fields = 'setID version title imageURL(size: DOUBLE)';
+  const data = await queryTwitchGql<{
+    badges?: Badge[];
+    user?: { broadcastBadges?: Badge[] };
+  }>(`query ChatBadges($login: String!) {
+    badges { ${fields} }
+    user(login: $login) { broadcastBadges { ${fields} } }
+  }`, { login: normalizeChannelLogin(channel) });
+  const result: import('../shared/chat-badges').BadgeCatalog = {};
+  for (const badge of [...(data.badges ?? []), ...(data.user?.broadcastBadges ?? [])]) {
+    if (badge?.imageURL?.startsWith('https://')) {
+      result[badge.setID + '/' + badge.version] = { src: badge.imageURL, alt: badge.title || badge.setID };
+    }
+  }
+  return result;
+}

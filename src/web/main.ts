@@ -1,3 +1,4 @@
+import { withChatBadges } from '../shared/chat-badges';
 import { mountDirectory } from './categories';
 import {
   createCategoryDetailSkeleton,
@@ -3012,15 +3013,7 @@ class BetterTwitchWebApp {
         }
         const enriched = this.enrichChatMessage(msg);
         appendMessage(enriched,this.badges);
-        const keys = enriched.webBadgeKeys;
-        if (keys?.length && this.badges) {
-          const pendingBadges = this.badges.then(map =>
-            keys.map(key => map[key]).filter(badge => badge?.src.startsWith('https://'))
-          );
-          this.ui.pushChatMessage({ ...enriched, pendingBadges });
-        } else {
-          this.ui.pushChatMessage(enriched);
-        }
+        this.ui.pushChatMessage(withChatBadges(enriched, this.badges));
       },
       onClear: () => {
         if (gen !== this.sessionGeneration || !this.ui) {
@@ -3067,7 +3060,7 @@ class BetterTwitchWebApp {
               author: c.author,
               authorColor: c.authorColor,
               badges: [],
-              webBadgeKeys: c.badgeKeys,
+              badgeKeys: c.badgeKeys,
               fragments: applyThirdPartyEmotes(c.fragments, this.emoteMap),
             }));
             this.chatHistory.mergeHistoricalMessages(converted);

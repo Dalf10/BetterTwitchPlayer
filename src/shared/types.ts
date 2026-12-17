@@ -33,7 +33,7 @@ export interface ChatMessage {
   author: string;
   authorColor: string;
   badges: ChatBadge[];
-  webBadgeKeys?: string[];
+  badgeKeys?: string[];
   pendingBadges?: Promise<ChatBadge[]>;
   fragments: ChatFragment[];
   isAction?: boolean;
@@ -207,6 +207,10 @@ export type BackgroundRequest =
       supportedCodecs?: string;
       playerTypes?: string[];
       targetHeight?: number;
+    }
+  | {
+      type: 'FETCH_CHAT_BADGES';
+      channel: string;
     }
   | {
       type: 'FETCH_7TV_EMOTES';
