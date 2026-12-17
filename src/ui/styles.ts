@@ -109,15 +109,30 @@ export const PLAYER_STYLES = `
   display: none;
 }
 
-/* Chat positions */
+/* Anchored chat follows the same visibility state as the controls. */
+.btp-root:is(.btp-idle, .locked) {
+  --btp-chat-bottom: 0px;
+}
+
+.btp-chat-pos-bottom-right,
+.btp-chat-pos-bottom-left,
+.btp-chat-pos-right-column,
+.btp-chat-pos-left-column {
+  bottom: var(--btp-chat-bottom, 72px);
+  transition: bottom 0.2s ease, max-height 0.2s ease;
+}
+
+.btp-chat-pos-bottom-right,
+.btp-chat-pos-bottom-left {
+  height: var(--btp-chat-height, 320px);
+  max-height: calc(100% - 16px - var(--btp-chat-bottom, 72px));
+}
+
 .btp-chat-pos-bottom-right {
   top: auto;
   left: auto;
   right: 16px;
-  bottom: 72px;
   width: min(var(--btp-chat-width, 340px), calc(100% - 32px));
-  height: min(var(--btp-chat-height, 320px), calc(100% - 88px));
-  max-height: calc(100% - 88px);
   justify-content: flex-end;
   box-sizing: border-box;
 }
@@ -126,10 +141,7 @@ export const PLAYER_STYLES = `
   top: auto;
   right: auto;
   left: 16px;
-  bottom: 72px;
   width: min(var(--btp-chat-width, 340px), calc(100% - 32px));
-  height: min(var(--btp-chat-height, 320px), calc(100% - 88px));
-  max-height: calc(100% - 88px);
   justify-content: flex-end;
   box-sizing: border-box;
 }
@@ -160,7 +172,6 @@ export const PLAYER_STYLES = `
   left: auto;
   right: 12px;
   top: 12px;
-  bottom: 72px;
   width: min(var(--btp-chat-width, 340px), calc(100% - 24px));
   max-width: calc(100% - 24px);
   height: auto;
@@ -173,7 +184,6 @@ export const PLAYER_STYLES = `
   right: auto;
   left: 12px;
   top: 12px;
-  bottom: 72px;
   width: min(var(--btp-chat-width, 340px), calc(100% - 24px));
   max-width: calc(100% - 24px);
   height: auto;
@@ -189,11 +199,12 @@ export const PLAYER_STYLES = `
   );
   top: min(
     var(--btp-chat-y, 28%),
-    max(12px, calc(100% - var(--btp-chat-height, 320px) - 12px))
+    max(0px, calc(100% - var(--btp-chat-height, 320px) - var(--btp-chat-bottom, 72px)))
   );
   width: min(var(--btp-chat-width, 340px), calc(100% - 24px));
-  height: min(var(--btp-chat-height, 320px), calc(100% - 24px));
-  max-height: calc(100% - 24px);
+  height: min(var(--btp-chat-height, 320px), 100%);
+  max-height: max(0px, calc(100% - var(--btp-chat-bottom, 72px)));
+  transition: top 0.2s ease, max-height 0.2s ease;
   max-width: calc(100% - 24px);
   justify-content: flex-end;
   pointer-events: auto;
@@ -201,6 +212,11 @@ export const PLAYER_STYLES = `
   border-radius: 10px;
   box-sizing: border-box;
   touch-action: none;
+}
+
+.btp-chat-pos-free.btp-chat-moving {
+  --btp-chat-bottom: 0px;
+  transition: none;
 }
 
 .btp-chat-pos-free:hover {

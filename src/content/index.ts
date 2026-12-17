@@ -106,8 +106,6 @@ class BetterTwitchController {
   private activeAuthToken: string | undefined = undefined;
   private nativeRecoveryTimer: number | null = null;
 
-  private readonly seenChatIds = new Set<string>();
-  private readonly recentChatSignatures = new Map<string, number>();
   private returnPillEl: HTMLButtonElement | null = null;
   private unsubEngine: Array<() => void> = [];
   private uiRefreshTimer: number | null = null;
@@ -422,8 +420,6 @@ class BetterTwitchController {
     this.appliedEmoteSeq = 0;
     this.hasChannelEmotes = false;
     this.channelEmotesPromise = null;
-    this.seenChatIds.clear();
-    this.recentChatSignatures.clear();
     this.activeVodId = null;
     this.activeVodStartEpochMs = 0;
     this.isStandaloneVodSession = false;
@@ -733,7 +729,7 @@ class BetterTwitchController {
     const engine = new HlsDvrEngine(videoElement, this.settings);
     engine.setStreamContext(authToken, supportedCodecs);
 
-    const badgeFallback = new ChatBadgeFallback();
+    const badgeFallback = new ChatBadgeFallback(msg => this.ui?.refreshChatBadges(msg));
     const loadBadges = (channel: string) =>
       requestBackground<BadgeCatalog>({ type: 'FETCH_CHAT_BADGES', channel }).catch(() => ({}));
     let catalog = route.kind === 'live' ? loadBadges(route.channel) : undefined;
@@ -828,42 +824,12 @@ class BetterTwitchController {
       this.previewProvider?.resolvePreview(hoverEpochMs, state) ?? null
     );
 
-    const recordIncomingChat = (rawMsg: ChatMessage): void => {
+    const recordIncomingChat = (rawMsg: ChatMessage, source: 'irc' | 'dom'): void => {
       if (gen !== this.sessionGeneration || !this.chatHistory) {
         return;
       }
 
-      const plainText = rawMsg.fragments
-        .map((f) => (f.type === 'text' ? f.text : f.alt))
-        .join('')
-        .trim();
-      const sig = `${rawMsg.author.toLowerCase()}:${plainText}`;
-      const now = Date.now();
-      badgeFallback.observe(rawMsg, sig);
-      if (this.seenChatIds.has(rawMsg.id)) return;
-      const prevTs = this.recentChatSignatures.get(sig);
-      if (prevTs !== undefined && now - prevTs < 3000) {
-        this.seenChatIds.add(rawMsg.id);
-        return;
-      }
-
-      this.seenChatIds.add(rawMsg.id);
-      if (this.seenChatIds.size > 500) {
-        const firstId = this.seenChatIds.values().next().value;
-        if (firstId !== undefined) {
-          this.seenChatIds.delete(firstId);
-        }
-      }
-
-      this.recentChatSignatures.set(sig, now);
-      if (this.recentChatSignatures.size > 200) {
-        const oldestKey = this.recentChatSignatures.keys().next().value;
-        if (oldestKey !== undefined) {
-          this.recentChatSignatures.delete(oldestKey);
-        }
-      }
-
-      badgeFallback.track(rawMsg, sig);
+      if (!badgeFallback.accept(rawMsg, source)) return;
       const timestampedMsg: ChatMessage =
         this.isStandaloneVodSession && this.engine
           ? {
@@ -876,11 +842,15 @@ class BetterTwitchController {
     };
 
     this.chatObserver = new ChatObserver(
-      recordIncomingChat,
+      msg => recordIncomingChat(msg, 'dom'),
       this.settings.chatOverlayStyle === 'off'
     );
     if (route.kind === 'live') {
-      this.ircChat = new TwitchIrcChat(route.channel, recordIncomingChat);
+      this.ircChat = new TwitchIrcChat(
+        route.channel,
+        msg => recordIncomingChat(msg, 'irc'),
+        () => badgeFallback.disconnect()
+      );
     }
 
     const syncTimelineAndChat = () => {

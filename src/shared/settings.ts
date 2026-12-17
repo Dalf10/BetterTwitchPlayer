@@ -128,7 +128,7 @@ export function sanitizeSettings(raw: unknown): PlayerSettings {
       input.chatOverlayY,
       DEFAULT_SETTINGS.chatOverlayY,
       0,
-      90,
+      100,
       false
     ),
     chatOverlayFadeSeconds: clampNumber(

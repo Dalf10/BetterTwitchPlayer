@@ -181,20 +181,21 @@ export class ChatOverlay {
     const clampH = (avail: number): number =>
       Math.min(MAX_CHAT_HEIGHT, Math.max(MIN_CHAT_HEIGHT, Math.floor(avail)));
 
+    const bottomInset = this.root.closest('.btp-root:is(.btp-idle, .locked)') ? 0 : 72;
     switch (pos) {
       case 'bottom-right':
         return {
           horizontalSign: -1,
           verticalSign: -1,
           maxWidth: clampW(bounds.width - 32),
-          maxHeight: clampH(bounds.height - 88),
+          maxHeight: clampH(bounds.height - 16 - bottomInset),
         };
       case 'bottom-left':
         return {
           horizontalSign: 1,
           verticalSign: -1,
           maxWidth: clampW(bounds.width - 32),
-          maxHeight: clampH(bounds.height - 88),
+          maxHeight: clampH(bounds.height - 16 - bottomInset),
         };
       case 'top-right':
         return {
@@ -227,20 +228,20 @@ export class ChatOverlay {
       case 'free':
       default: {
         const clampedW = Math.min(this.settings.chatOverlayWidth, Math.max(0, bounds.width - 24));
-        const clampedH = Math.min(this.settings.chatOverlayHeight, Math.max(0, bounds.height - 24));
+        const clampedH = Math.min(this.settings.chatOverlayHeight, bounds.height);
         const leftPx = Math.min(
           (this.settings.chatOverlayX / 100) * bounds.width,
           Math.max(12, bounds.width - clampedW - 12)
         );
         const topPx = Math.min(
           (this.settings.chatOverlayY / 100) * bounds.height,
-          Math.max(12, bounds.height - clampedH - 12)
+          bounds.height - clampedH
         );
         return {
           horizontalSign: 1,
           verticalSign: 1,
           maxWidth: clampW(bounds.width - leftPx - 12),
-          maxHeight: clampH(bounds.height - topPx - 12),
+          maxHeight: clampH(bounds.height - topPx),
         };
       }
     }
@@ -294,6 +295,15 @@ export class ChatOverlay {
     this.finishInteraction();
     let startWidth = this.settings.chatOverlayWidth;
     let startHeight = this.settings.chatOverlayHeight;
+    let startYPercent = this.settings.chatOverlayY;
+    if (mode === 'drag') {
+      // Start from the visible position even when controls have lifted the chat.
+      const parent = this.root.parentElement?.getBoundingClientRect();
+      const rect = this.root.getBoundingClientRect();
+      if (parent?.height && rect.height) {
+        startYPercent = ((rect.top - parent.top) / parent.height) * 100;
+      }
+    }
     if (mode === 'resize') {
       const spec = this.getResizeSpec(this.getContainerBounds());
       startWidth = Math.min(startWidth, spec.maxWidth);
@@ -306,7 +316,7 @@ export class ChatOverlay {
       startClientX: e.clientX,
       startClientY: e.clientY,
       startXPercent: this.settings.chatOverlayX,
-      startYPercent: this.settings.chatOverlayY,
+      startYPercent,
       startWidth,
       startHeight,
       hasMoved: false,
@@ -328,12 +338,14 @@ export class ChatOverlay {
     }
 
     if (this.interaction.mode === 'drag') {
+      if (!this.interaction.hasMoved) return;
+      this.root.classList.add('btp-chat-moving');
       const bounds = this.getContainerBounds();
       const widthPct = (this.settings.chatOverlayWidth / bounds.width) * 100;
       const heightPct =
         (this.settings.chatOverlayHeight / bounds.height) * 100;
       const maxX = Math.min(95, Math.max(10, 100 - widthPct));
-      const maxY = Math.min(90, Math.max(10, 100 - heightPct));
+      const maxY = Math.max(0, 100 - heightPct);
       const nextX = Math.min(
         maxX,
         Math.max(
@@ -349,7 +361,8 @@ export class ChatOverlay {
         )
       );
       this.settings.chatOverlayX = Math.round(nextX * 10) / 10;
-      this.settings.chatOverlayY = Math.round(nextY * 10) / 10;
+      // Round toward the edge when snapped. CSS clamps the final subpixel.
+      this.settings.chatOverlayY = (nextY === maxY ? Math.ceil(nextY * 10) : Math.round(nextY * 10)) / 10;
       this.root.style.setProperty(
         '--btp-chat-x',
         `${this.settings.chatOverlayX}%`
@@ -387,7 +400,7 @@ export class ChatOverlay {
     window.removeEventListener('pointermove', this.boundWindowPointerMove);
     window.removeEventListener('pointerup', this.boundWindowPointerUp);
     window.removeEventListener('pointercancel', this.boundWindowPointerUp);
-    this.root.classList.remove('btp-chat-dragging');
+    this.root.classList.remove('btp-chat-dragging', 'btp-chat-moving');
 
     const current = this.interaction;
     this.interaction = null;
@@ -415,6 +428,33 @@ export class ChatOverlay {
     }
   }
 
+  private readonly badgeRows = new WeakMap<Element, ChatMessage>();
+
+  refreshBadges(msg: ChatMessage): void {
+    for (const row of this.getMessageChildren()) {
+      if (this.badgeRows.get(row)?.badges === msg.badges) {
+        const author = row.querySelector('.btp-chat-author');
+        if (author) this.renderBadges(author, msg.badges);
+      }
+    }
+  }
+
+  private renderBadges(authorEl: Element, badges: ChatMessage['badges']): void {
+    authorEl.parentElement?.querySelectorAll('.btp-chat-badge').forEach(img => img.remove());
+    for (const badge of badges) {
+      if (!isAllowedImageUrl(badge.src)) {
+        continue;
+      }
+      const badgeImg = document.createElement('img');
+      badgeImg.className = 'btp-chat-badge';
+      badgeImg.src = badge.src;
+      badgeImg.alt = badge.alt;
+      badgeImg.title = badge.alt;
+      badgeImg.onerror = () => badgeImg.remove();
+      authorEl.before(badgeImg);
+    }
+  }
+
   private buildMessageElement(msg: ChatMessage): HTMLDivElement {
     const msgEl = document.createElement('div');
     msgEl.className = msg.isAction
@@ -423,23 +463,12 @@ export class ChatOverlay {
 
     const authorEl = document.createElement('span');
     msgEl.appendChild(authorEl);
-    function insertBadges(badges: ChatMessage['badges']) {
-      for (const badge of badges) {
-        if (!isAllowedImageUrl(badge.src)) {
-          continue;
-        }
-        const badgeImg = document.createElement('img');
-        badgeImg.className = 'btp-chat-badge';
-        badgeImg.src = badge.src;
-        badgeImg.alt = badge.alt;
-        badgeImg.title = badge.alt;
-        badgeImg.onerror = () => badgeImg.remove();
-        authorEl.before(badgeImg);
-      }
-    }
-    insertBadges(msg.badges);
+    this.badgeRows.set(msgEl, msg);
+    this.renderBadges(authorEl, msg.badges);
     void msg.pendingBadges?.then(badges => {
-      if (!this.destroyed && msgEl.parentElement) insertBadges(badges);
+      if (!this.destroyed && msgEl.parentElement && !msg.badges.length) {
+        this.renderBadges(authorEl, badges);
+      }
     });
     authorEl.className = 'btp-chat-author';
     authorEl.textContent = msg.author;

@@ -1753,6 +1753,10 @@ export class PlayerUI {
   /**
    * Pushes a parsed chat message to the on-screen chat overlay.
    */
+  public refreshChatBadges(msg: ChatMessage): void {
+    if (!this.destroyed) this.chatOverlay.refreshBadges(msg);
+  }
+
   public pushChatMessage(msg: ChatMessage): void {
     if (this.destroyed) {
       return;

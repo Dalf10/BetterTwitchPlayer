@@ -778,9 +778,9 @@ describe('ChatOverlay', () => {
     // Relative chat position CSS rules must reset opposite edges and support fullscreen root
     expect(PLAYER_STYLES).toContain('.btp-root.btp-fullscreen');
     expect(PLAYER_STYLES).toMatch(/\.btp-chat-pos-bottom-left\s*\{[^}]*top:\s*auto;/);
-    expect(PLAYER_STYLES).toMatch(
-      /\.btp-chat-pos-bottom-left\s*\{[^}]*height:\s*min\(var\(--btp-chat-height,\s*320px\),\s*calc\(100% - 88px\)\);/
-    );
+    expect(PLAYER_STYLES).toContain('--btp-chat-bottom: 0px;');
+    expect(PLAYER_STYLES).toContain('bottom: var(--btp-chat-bottom, 72px);');
+    expect(PLAYER_STYLES).toContain('max-height: calc(100% - 16px - var(--btp-chat-bottom, 72px));');
     expect(PLAYER_STYLES).toMatch(/\.btp-chat-pos-bottom-right\s*\{[^}]*top:\s*auto;/);
     expect(PLAYER_STYLES).toMatch(/\.btp-chat-pos-top-left\s*\{[^}]*bottom:\s*auto;/);
     expect(PLAYER_STYLES).toMatch(/\.btp-chat-pos-top-right\s*\{[^}]*bottom:\s*auto;/);
@@ -980,6 +980,47 @@ describe('ChatOverlay mouse resize in all positions and viewport bounds', () => 
     window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
   }
 
+  it('drags from the lifted row and restores the controls inset without overwriting the drop', () => {
+    const container = document.createElement('div');
+    container.className = 'btp-root';
+    mockContainerRect(container, 900, 500);
+    const updates: Array<Partial<PlayerSettings>> = [];
+    const overlay = new ChatOverlay(container, makeSettings({
+      chatOverlayStyle: 'glass', chatOverlayPosition: 'free',
+      chatOverlayHeight: 200, chatOverlayY: 60,
+    }), patch => updates.push(patch));
+    const row = container.firstElementChild as HTMLElement;
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 228, 300, 200));
+    row.dispatchEvent(new MouseEvent('pointerdown', { clientY: 240, button: 0 }));
+    expect(row.classList.contains('btp-chat-moving')).toBe(false);
+    window.dispatchEvent(new MouseEvent('pointermove', { clientY: 262 }));
+    expect(row.classList.contains('btp-chat-moving')).toBe(true);
+    expect(row.style.getPropertyValue('--btp-chat-y')).toBe('50%');
+    window.dispatchEvent(new MouseEvent('pointerup'));
+    expect(row.classList.contains('btp-chat-moving')).toBe(false);
+    expect(updates.at(-1)?.chatOverlayY).toBe(50);
+    expect(PLAYER_STYLES).toContain('100% - var(--btp-chat-height, 320px) - var(--btp-chat-bottom, 72px)');
+    overlay.destroy();
+  });
+
+  it('lets free chat reach the bottom behind visible controls on tall screens', () => {
+    const container = document.createElement('div');
+    container.className = 'btp-root';
+    mockContainerRect(container, 1200, 2000);
+    const updates: Array<Partial<PlayerSettings>> = [];
+    const overlay = new ChatOverlay(container, makeSettings({
+      chatOverlayStyle: 'glass',
+      chatOverlayPosition: 'free',
+      chatOverlayHeight: 140,
+    }), patch => updates.push(patch));
+    const row = container.firstElementChild as HTMLElement;
+    dragHandle(row, 0, 2100);
+    expect(sanitizeSettings(updates.at(-1)!).chatOverlayY).toBe(93);
+    container.classList.add('btp-idle');
+    expect(row.style.getPropertyValue('--btp-chat-y')).toBe('93%');
+    overlay.destroy();
+  });
+
   it('resizes anchored corner positions with correct directional signs and clamps to current view bounds', () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -1015,6 +1056,11 @@ describe('ChatOverlay mouse resize in all positions and viewport bounds', () => 
       chatOverlayWidth: 488,
       chatOverlayHeight: 272,
     });
+
+    container.className = 'btp-root btp-idle';
+    dragHandle(handle, 0, -400);
+    expect(layoutUpdates.at(-1)?.chatOverlayHeight).toBe(344);
+    container.classList.remove('btp-idle');
 
     // Expanding to fullscreen (1920x1080) allows resizing up to settings max (640x1000, height clamped to 1080-88=992)
     mockContainerRect(container, 1920, 1080);
@@ -1089,7 +1135,7 @@ describe('ChatOverlay mouse resize in all positions and viewport bounds', () => 
     dragHandle(handle, 50, -80);
     expect(layoutUpdates.at(-1)).toEqual({ chatOverlayWidth: 350 });
 
-    // free position at (50%, 50%) on 600x400 -> leftPx=300, topPx=200 => max 288x188
+    // free position at (50%, 50%) on 600x400 -> leftPx=300, topPx=200 => max 288x200
     overlay.updateSettings(
       makeSettings({
         chatOverlayStyle: 'glass',
@@ -1103,7 +1149,7 @@ describe('ChatOverlay mouse resize in all positions and viewport bounds', () => 
     dragHandle(handle, 500, 500);
     expect(layoutUpdates.at(-1)).toEqual({
       chatOverlayWidth: 288,
-      chatOverlayHeight: 188,
+      chatOverlayHeight: 200,
     });
 
     overlay.destroy();

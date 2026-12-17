@@ -189,7 +189,11 @@ export class TwitchIrcChat {
   private reconnectAttempt = 0;
   private destroyed = false;
 
-  constructor(channel: string, onMessage: (msg: ChatMessage) => void) {
+  constructor(
+    channel: string,
+    onMessage: (msg: ChatMessage) => void,
+    private readonly onDisconnect?: () => void
+  ) {
     this.channel = channel.trim().toLowerCase();
     this.onMessage = onMessage;
     this.connect();
@@ -240,6 +244,7 @@ export class TwitchIrcChat {
       ws.addEventListener('close', () => {
         if (this.ws === ws) {
           this.ws = null;
+          this.onDisconnect?.();
         }
         this.scheduleReconnect();
       });

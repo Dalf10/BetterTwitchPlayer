@@ -21,7 +21,7 @@ const BODY_SELECTOR =
   '[data-a-target="chat-line-message-body"], [data-test-selector="chat-line-message-body"], .seventv-chat-message-body, .message';
 
 const BADGE_IMG_SELECTOR =
-  'img.chat-badge, [data-a-target="chat-badge"] img, .chat-badge img, .seventv-chat-badge img';
+  'img[data-a-target="chat-badge"], img.chat-badge, [data-a-target="chat-badge"] img, .chat-badge img, .seventv-chat-badge img, img[src*="static-cdn.jtvnw.net/badges/v1/"]';
 
 const ACTION_SELECTOR =
   '.chat-line__message--action, [data-a-target="chat-message-action"]';
@@ -53,7 +53,7 @@ function extractBadges(el: Element): ChatBadge[] {
   const badges: ChatBadge[] = [];
   const badgeImgs = el.querySelectorAll(BADGE_IMG_SELECTOR);
   for (const node of badgeImgs) {
-    const src = node.getAttribute('src')?.trim() ?? '';
+    const src = node.getAttribute('src')?.trim() || (node as HTMLImageElement).currentSrc || '';
     if (!isAllowedImageUrl(src)) {
       continue;
     }
@@ -235,13 +235,13 @@ export function parseTwitchChatMessageElement(el: Element): ChatMessage | null {
 
 /**
  * Watches Twitch live and VOD chat containers via `MutationObserver` and a
- * periodic container re-check, emitting each parsed `ChatMessage` at most once.
+ * periodic container re-check. Late badges reuse the original message ID.
  * Disconnects the broad `document.body` observer once a chat container is bound
  * and supports pausing observation when on-screen chat is not needed.
  */
 export class ChatObserver {
   private readonly onMessage: (msg: ChatMessage) => void;
-  private readonly seen = new WeakSet<Element>();
+  private readonly seen = new WeakMap<Element, ChatMessage>();
   private readonly containerObservers = new Map<Element, MutationObserver>();
   private bodyObserver: MutationObserver | null = null;
   private recheckTimer: ReturnType<typeof setInterval> | null = null;
@@ -355,6 +355,8 @@ export class ChatObserver {
         this.handleMutations(mutations, false);
       });
       observer.observe(container, {
+        attributes: true,
+        attributeFilter: ['src', 'srcset', 'alt'],
         childList: true,
         subtree: true,
       });
@@ -414,7 +416,16 @@ export class ChatObserver {
   }
 
   private tryEmitElement(el: Element): void {
-    if (this.destroyed || this.seen.has(el)) {
+    if (this.destroyed) return;
+    const previous = this.seen.get(el);
+    if (previous) {
+      const badges = extractBadges(el);
+      if (badges.length && (badges.length !== previous.badges.length ||
+          badges.some((b, i) => b.src !== previous.badges[i].src || b.alt !== previous.badges[i].alt))) {
+        const updated = { ...previous, badges };
+        this.seen.set(el, updated);
+        this.onMessage(updated);
+      }
       return;
     }
 
@@ -431,7 +442,7 @@ export class ChatObserver {
       return;
     }
 
-    this.seen.add(el);
+    this.seen.set(el, parsed);
     this.onMessage(parsed);
   }
 
