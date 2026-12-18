@@ -87,7 +87,7 @@ interface SuppressedVideoState {
   previousOpacity: string;
   previousVisibility: string;
   previousPointerEvents: string;
-  originalTimeDescriptor?: PropertyDescriptor;
+  lastTimeUpdate?: number;
   onPlay: () => void;
   onMediaActivity: () => void;
 }
@@ -151,7 +151,6 @@ export class PlayerReplacer {
 
   private readonly suppressedVideos = new Map<HTMLVideoElement, SuppressedVideoState>();
   private readonly hiddenOverlays = new Map<HTMLElement, HiddenOverlayState>();
-  private virtualSuppressedTimeSeconds: number | null = null;
 
   constructor(
     optionsOrCallback: PlayerReplacerOptions | ((hostEl: HTMLElement) => void)
@@ -352,19 +351,8 @@ export class PlayerReplacer {
       video.removeEventListener('play', state.onPlay);
       video.removeEventListener('loadstart', state.onMediaActivity);
       video.removeEventListener('loadedmetadata', state.onMediaActivity);
-      if (state.originalTimeDescriptor) {
-        try {
-          Object.defineProperty(video, 'currentTime', state.originalTimeDescriptor);
-        } catch {
-          // Ignore descriptor restoration errors.
-        }
-      } else {
-        try {
-          delete (video as Partial<Record<'currentTime', unknown>>).currentTime;
-        } catch {
-          // Ignore delete errors on prototype properties.
-        }
-      }
+      video.removeAttribute('data-btp-vod-time');
+      video.dispatchEvent(new Event('btp-restore-time'));
       video.muted = state.wasMuted;
       video.volume = state.previousVolume;
       video.preload = state.previousPreload;
@@ -375,7 +363,6 @@ export class PlayerReplacer {
       video.play().catch(() => {});
     }
     this.suppressedVideos.clear();
-    this.virtualSuppressedTimeSeconds = null;
 
     for (const [overlay, state] of this.hiddenOverlays.entries()) {
       overlay.style.opacity = state.previousOpacity;
@@ -415,60 +402,13 @@ export class PlayerReplacer {
     if (this.destroyed || !Number.isFinite(seconds) || seconds < 0) {
       return;
     }
-    const prevVirtual = this.virtualSuppressedTimeSeconds;
-    this.virtualSuppressedTimeSeconds = seconds;
-
-    for (const [video, state] of this.suppressedVideos.entries()) {
-      this.installVirtualTimeGetter(video, state);
-      if (prevVirtual === null || Math.abs(prevVirtual - seconds) >= 0.8) {
-        try {
-          video.dispatchEvent(new Event('timeupdate'));
-        } catch {
-          // Ignore dispatch errors on detached video elements.
-        }
+    for (const [video, state] of this.suppressedVideos) {
+      video.setAttribute('data-btp-vod-time', String(seconds));
+      if (state.lastTimeUpdate !== undefined && Math.abs(state.lastTimeUpdate - seconds) < 0.8) {
+        continue;
       }
-    }
-  }
-
-  private installVirtualTimeGetter(
-    video: HTMLVideoElement,
-    state: SuppressedVideoState
-  ): void {
-    if (Object.prototype.hasOwnProperty.call(video, 'currentTime')) {
-      return;
-    }
-    const ownDesc = Object.getOwnPropertyDescriptor(video, 'currentTime');
-    if (ownDesc) {
-      state.originalTimeDescriptor = ownDesc;
-    }
-    const protoDesc = Object.getOwnPropertyDescriptor(
-      HTMLMediaElement.prototype,
-      'currentTime'
-    );
-    try {
-      Object.defineProperty(video, 'currentTime', {
-        configurable: true,
-        get: () => {
-          if (this.virtualSuppressedTimeSeconds !== null) {
-            return this.virtualSuppressedTimeSeconds;
-          }
-          return protoDesc?.get ? protoDesc.get.call(video) : 0;
-        },
-        set: (val: number) => {
-          if (Number.isFinite(val) && val >= 0) {
-            this.virtualSuppressedTimeSeconds = val;
-          }
-          if (protoDesc?.set) {
-            try {
-              protoDesc.set.call(video, val);
-            } catch {
-              // Ignore native setter errors when media is detached.
-            }
-          }
-        },
-      });
-    } catch {
-      // Ignore environments where HTMLVideoElement properties are non-configurable.
+      state.lastTimeUpdate = seconds;
+      video.dispatchEvent(new Event('timeupdate'));
     }
   }
 

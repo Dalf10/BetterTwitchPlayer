@@ -38,6 +38,12 @@
   "content_scripts": [
     {
       "matches": ["https://www.twitch.tv/*"],
+      "js": ["vod-clock.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://www.twitch.tv/*"],
       "js": ["content.js"],
       "run_at": "document_idle"
     }

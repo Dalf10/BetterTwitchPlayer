@@ -139,6 +139,7 @@ async function buildExtension() {
     }),
   ]);
 
+  fs.copyFileSync(path.join(rootDir, 'public/vod-clock.js'), path.join(distDir, 'vod-clock.js'));
   // Copy static manifest & popup assets
   fs.copyFileSync(
     path.join(rootDir, 'public/manifest.json'),

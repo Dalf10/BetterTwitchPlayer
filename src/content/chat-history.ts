@@ -9,7 +9,7 @@ const VOD_COVERAGE_HALF_WINDOW_MS = 30_000;
 export interface ChatHistorySyncCallbacks {
   onEmit: (msg: ChatMessage) => void;
   onClear: () => void;
-  onRequestVodComments?: (offsetSeconds: number) => void;
+  onRequestVodComments?: (offsetSeconds: number) => Promise<ChatMessage[] | void> | void;
 }
 
 /**
@@ -23,6 +23,7 @@ export class ChatHistorySync {
   private isAtLiveEdge = true;
   private lastCursorEpochMs = 0;
   private requestedVodBuckets = new Set<number>();
+  private vodPage = { pending: false, end: -1, retryAt: 0 };
   private destroyed = false;
 
   constructor(callbacks: ChatHistorySyncCallbacks) {
@@ -115,6 +116,14 @@ export class ChatHistorySync {
         0,
         Math.floor((state.currentEpochMs - state.vodStartEpochMs) / 1000)
       );
+      if (state.isStandaloneVod) {
+        if (wasLive || jumped) {
+          this.vodPage = { pending: false, end: -1, retryAt: 0 };
+        }
+        void this.prefetchVod(offsetSec, maxSeed);
+        return;
+      }
+
       const bucket = Math.floor(offsetSec / VOD_BUCKET_SECONDS);
       const hasCoverage = this.hasMessageInRange(
         state.currentEpochMs - VOD_COVERAGE_HALF_WINDOW_MS,
@@ -122,8 +131,39 @@ export class ChatHistorySync {
       );
       if (!hasCoverage && !this.requestedVodBuckets.has(bucket)) {
         this.requestedVodBuckets.add(bucket);
-        this.callbacks.onRequestVodComments(offsetSec);
+        this.callbacks.onRequestVodComments(offsetSec)?.then(messages => {
+          if (messages) this.mergeHistoricalMessages(messages);
+        }).catch(() => this.requestedVodBuckets.delete(bucket));
       }
+    }
+  }
+
+  private async prefetchVod(offset: number, maxSeed: number): Promise<void> {
+    const page = this.vodPage;
+    // Twitch limits pages by message count. Keep ten seconds ahead of playback.
+    if (page.pending || page.end > offset + 10 || Date.now() < page.retryAt) return;
+    page.pending = true;
+    const start = Math.max(offset, page.end + 1);
+    try {
+      const messages = await this.callbacks.onRequestVodComments?.(start);
+      if (this.destroyed || page !== this.vodPage || !messages) return;
+      const late: ChatMessage[] = [];
+      for (const msg of messages) {
+        page.end = Math.max(page.end, Math.floor(msg.timestampMs / 1000));
+        if (this.insertMessage(msg) && msg.timestampMs <= this.lastCursorEpochMs &&
+            msg.timestampMs >= start * 1000) {
+          late.push(msg);
+        }
+      }
+      // Playback may have passed the first comments while the request was in flight.
+      if (maxSeed > 0) {
+        for (const msg of late.slice(-maxSeed)) this.callbacks.onEmit(msg);
+      }
+    } catch {
+      page.retryAt = Date.now() + 5000;
+    } finally {
+      if (page.end < start) page.retryAt = Date.now() + 5000;
+      page.pending = false;
     }
   }
 
@@ -158,6 +198,7 @@ export class ChatHistorySync {
     this.messages = [];
     this.seenIds.clear();
     this.requestedVodBuckets.clear();
+    this.vodPage = { pending: false, end: -1, retryAt: 0 };
     this.isAtLiveEdge = true;
     this.lastCursorEpochMs = 0;
     if (!this.destroyed) {
@@ -173,6 +214,7 @@ export class ChatHistorySync {
     this.messages = [];
     this.seenIds.clear();
     this.requestedVodBuckets.clear();
+    this.vodPage = { pending: false, end: -1, retryAt: 0 };
   }
 
   private insertMessage(msg: ChatMessage): boolean {

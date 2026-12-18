@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import '../public/vod-clock.js';
 import { PlayerReplacer } from '../src/content/player-replacer';
 import {
   loadVodProgress,
@@ -131,8 +132,16 @@ describe('PlayerReplacer native player shutdown', () => {
     nativeVideo.dispatchEvent(new Event('loadstart'));
     expect(nativeVideo.getAttribute('src')).toBeNull();
 
+    const times: number[] = [];
+    nativeVideo.addEventListener('timeupdate', () => times.push(nativeVideo.currentTime));
+    for (const t of [0, 0.25, 0.5, 0.75, 1, 1.25, 3600, 50]) {
+      replacer.syncSuppressedVideoTime(t);
+    }
+    expect(times).toEqual([0, 1, 3600, 50]);
+
     // Restoring native player cleans attributes and resumes native controller
     replacer.destroy();
+    expect(Object.prototype.hasOwnProperty.call(nativeVideo, 'currentTime')).toBe(false);
     expect(nativeVideo.getAttribute('data-btp-suppressed')).toBeNull();
     expect(nativeVideo.style.visibility).toBe('');
     expect(btnClickSpy).toHaveBeenCalledTimes(2);

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatObserver } from '../src/content/chat-observer';
+import '../public/vod-clock.js';
 import { PlayerReplacer } from '../src/content/player-replacer';
 import { pickBestVariantUrl } from '../src/player/ad-swap';
 import { VideoAudioProcessor } from '../src/player/audio-processor';

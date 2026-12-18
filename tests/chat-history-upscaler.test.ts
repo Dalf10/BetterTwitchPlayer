@@ -193,6 +193,23 @@ describe('ChatHistorySync', () => {
     expect(onClear).toHaveBeenCalledTimes(1);
   });
 
+  it('prefetches dense standalone pages and replays overlapping comments once', async () => {
+    const emitted: string[] = [];
+    const request = vi.fn()
+      .mockResolvedValueOnce([makeMsg('now', 3600000), makeMsg('next', 3615000)])
+      .mockResolvedValueOnce([makeMsg('next', 3615000), makeMsg('later', 3630000)]);
+    const sync = new ChatHistorySync({
+      onEmit: msg => emitted.push(msg.id), onClear: vi.fn(), onRequestVodComments: request,
+    });
+    for (let t = 3600; t <= 3616; t++) {
+      sync.syncToTimeline(makeTimeline({ isStandaloneVod: true, isLiveEdge: false,
+        currentEpochMs: t * 1000, vodAvailable: true, vodStartEpochMs: 0 }));
+      await Promise.resolve();
+      expect(emitted).toEqual(t < 3615 ? ['now'] : ['now', 'next']);
+    }
+    expect(request.mock.calls).toEqual([[3600], [3616]]);
+  });
+
   it('requests VOD comments once per 60s bucket when window is empty and skips when covered', () => {
     const onEmit = vi.fn();
     const onClear = vi.fn();

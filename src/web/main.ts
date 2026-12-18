@@ -3022,7 +3022,7 @@ class BetterTwitchWebApp {
         byId('messages').replaceChildren();
         this.ui.clearChat();
       },
-      onRequestVodComments: (offsetSeconds) => {
+      onRequestVodComments: async (offsetSeconds) => {
         if (
           gen !== this.sessionGeneration ||
           !this.activeVodId ||
@@ -3032,7 +3032,7 @@ class BetterTwitchWebApp {
         }
         const requestedVodId = this.activeVodId;
         const baseEpochMs = this.activeVodStartEpochMs;
-        void requestBackground<VodChatComment[]>({
+        return requestBackground<VodChatComment[]>({
           type: 'FETCH_VOD_COMMENTS',
           vodId: requestedVodId,
           offsetSeconds,
@@ -3054,7 +3054,7 @@ class BetterTwitchWebApp {
             ) {
               return;
             }
-            const converted: ChatMessage[] = comments.map((c) => ({
+            return comments.map((c) => ({
               id: `vod-${c.id}`,
               timestampMs: baseEpochMs + c.contentOffsetSeconds * 1000,
               author: c.author,
@@ -3063,13 +3063,7 @@ class BetterTwitchWebApp {
               badgeKeys: c.badgeKeys,
               fragments: applyThirdPartyEmotes(c.fragments, this.emoteMap),
             }));
-            this.chatHistory.mergeHistoricalMessages(converted);
-            this.chatHistory.syncToTimeline(
-              this.engine.getTimelineState(),
-              this.settings.chatOverlayMaxMessages
-            );
-          })
-          .catch(() => {});
+          });
       },
     });
 

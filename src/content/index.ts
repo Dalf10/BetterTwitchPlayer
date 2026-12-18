@@ -746,7 +746,7 @@ class BetterTwitchController {
         }
         this.ui.clearChat();
       },
-      onRequestVodComments: (offsetSeconds) => {
+      onRequestVodComments: async (offsetSeconds) => {
         if (
           gen !== this.sessionGeneration ||
           !this.activeVodId ||
@@ -756,7 +756,7 @@ class BetterTwitchController {
         }
         const requestedVodId = this.activeVodId;
         const baseEpochMs = this.activeVodStartEpochMs;
-        void requestBackground<VodChatComment[]>({
+        return requestBackground<VodChatComment[]>({
           type: 'FETCH_VOD_COMMENTS',
           vodId: requestedVodId,
           offsetSeconds,
@@ -779,7 +779,7 @@ class BetterTwitchController {
             ) {
               return;
             }
-            const converted: ChatMessage[] = comments.map((c) => ({
+            return comments.map((c) => ({
               id: `vod-${c.id}`,
               timestampMs: baseEpochMs + c.contentOffsetSeconds * 1000,
               author: c.author,
@@ -788,13 +788,7 @@ class BetterTwitchController {
               badgeKeys: c.badgeKeys,
               fragments: applyThirdPartyEmotes(c.fragments, this.emoteMap),
             }));
-            this.chatHistory.mergeHistoricalMessages(converted);
-            this.chatHistory.syncToTimeline(
-              this.engine.getTimelineState(),
-              this.settings.chatOverlayMaxMessages
-            );
-          })
-          .catch(() => {});
+          });
       },
     });
 
@@ -830,22 +824,15 @@ class BetterTwitchController {
       }
 
       if (!badgeFallback.accept(rawMsg, source)) return;
-      const timestampedMsg: ChatMessage =
-        this.isStandaloneVodSession && this.engine
-          ? {
-              ...rawMsg,
-              timestampMs: this.engine.getTimelineState().currentEpochMs,
-            }
-          : rawMsg;
-
-      this.chatHistory.recordLiveMessage(this.enrichChatMessage(timestampedMsg));
+      this.chatHistory.recordLiveMessage(this.enrichChatMessage(rawMsg));
     };
 
-    this.chatObserver = new ChatObserver(
-      msg => recordIncomingChat(msg, 'dom'),
-      this.settings.chatOverlayStyle === 'off'
-    );
     if (route.kind === 'live') {
+      // The native VOD sidebar renders in batches without reliable playback timestamps.
+      this.chatObserver = new ChatObserver(
+        msg => recordIncomingChat(msg, 'dom'),
+        this.settings.chatOverlayStyle === 'off'
+      );
       this.ircChat = new TwitchIrcChat(
         route.channel,
         msg => recordIncomingChat(msg, 'irc'),
