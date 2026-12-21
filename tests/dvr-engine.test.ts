@@ -389,6 +389,9 @@ describe('resolveSeekTarget', () => {
           { ...DEFAULT_SETTINGS, bufferProfile },
           mode === 'live' ? -1 : 10
         );
+        expect(cfg.backBufferLength).toBe(mode === 'live'
+          ? BUFFER_PROFILES[bufferProfile].backBufferLength
+          : 300);
         if (mode !== 'live') {
           expect(cfg.liveMaxLatencyDurationCount).toBe(Infinity);
           expect(cfg.liveMaxLatencyDuration).toBeUndefined();

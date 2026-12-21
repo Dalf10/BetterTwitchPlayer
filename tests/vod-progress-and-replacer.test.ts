@@ -139,6 +139,11 @@ describe('PlayerReplacer native player shutdown', () => {
     }
     expect(times).toEqual([0, 1, 3600, 50]);
 
+    nativeVideo.remove();
+    replacer.syncSuppressedVideoTime(51);
+    expect(times).toEqual([0, 1, 3600, 50]);
+    expect(nativeVideo.hasAttribute('data-btp-vod-time')).toBe(false);
+
     // Restoring native player cleans attributes and resumes native controller
     replacer.destroy();
     expect(Object.prototype.hasOwnProperty.call(nativeVideo, 'currentTime')).toBe(false);

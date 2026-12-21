@@ -348,18 +348,7 @@ export class PlayerReplacer {
     }
 
     for (const [video, state] of this.suppressedVideos.entries()) {
-      video.removeEventListener('play', state.onPlay);
-      video.removeEventListener('loadstart', state.onMediaActivity);
-      video.removeEventListener('loadedmetadata', state.onMediaActivity);
-      video.removeAttribute('data-btp-vod-time');
-      video.dispatchEvent(new Event('btp-restore-time'));
-      video.muted = state.wasMuted;
-      video.volume = state.previousVolume;
-      video.preload = state.previousPreload;
-      video.style.opacity = state.previousOpacity;
-      video.style.visibility = state.previousVisibility;
-      video.style.pointerEvents = state.previousPointerEvents;
-      video.removeAttribute(SUPPRESSED_ATTR);
+      this.restoreVideo(video, state);
       video.play().catch(() => {});
     }
     this.suppressedVideos.clear();
@@ -403,6 +392,11 @@ export class PlayerReplacer {
       return;
     }
     for (const [video, state] of this.suppressedVideos) {
+      if (!video.isConnected) {
+        this.suppressedVideos.delete(video);
+        this.restoreVideo(video, state);
+        continue;
+      }
       video.setAttribute('data-btp-vod-time', String(seconds));
       if (state.lastTimeUpdate !== undefined && Math.abs(state.lastTimeUpdate - seconds) < 0.8) {
         continue;
@@ -750,6 +744,21 @@ export class PlayerReplacer {
     } catch {
       // Ignore load/detach errors in restricted or synthetic DOM environments.
     }
+  }
+
+  private restoreVideo(video: HTMLVideoElement, state: SuppressedVideoState): void {
+    video.removeEventListener('play', state.onPlay);
+    video.removeEventListener('loadstart', state.onMediaActivity);
+    video.removeEventListener('loadedmetadata', state.onMediaActivity);
+    video.removeAttribute('data-btp-vod-time');
+    video.dispatchEvent(new Event('btp-restore-time'));
+    video.muted = state.wasMuted;
+    video.volume = state.previousVolume;
+    video.preload = state.previousPreload;
+    video.style.opacity = state.previousOpacity;
+    video.style.visibility = state.previousVisibility;
+    video.style.pointerEvents = state.previousPointerEvents;
+    video.removeAttribute(SUPPRESSED_ATTR);
   }
 
   private suppressVideo(video: HTMLVideoElement): void {
