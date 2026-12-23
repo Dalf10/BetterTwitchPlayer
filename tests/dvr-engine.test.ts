@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import Hls from 'hls.js';
-import { describe, expect, it } from 'vitest';
+import Hls, { type FragmentLoaderContext, type LoaderConfiguration } from 'hls.js';
+import { describe, expect, it, vi } from 'vitest';
 import {
   BUFFER_PROFILES,
   DEFAULT_SETTINGS,
@@ -379,6 +379,35 @@ describe('resolveSeekTarget', () => {
       clampedEpochMs: liveEdgeEpochMs,
       vodOffsetSeconds: null,
     });
+  });
+
+  it('preserves progressive live chunks when the worker takes ownership immediately', () => {
+    const engine = new HlsDvrEngine(document.createElement('video'), DEFAULT_SETTINGS);
+    const load = vi.spyOn(Hls.DefaultConfig.loader.prototype, 'load').mockImplementation(() => {});
+    const capture = vi.spyOn(
+      engine as unknown as { captureLiveFragment: HlsDvrEngine['captureLiveFragment'] },
+      'captureLiveFragment'
+    ).mockImplementation(() => undefined);
+    try {
+      const Loader = engine['createFragmentLoaderClass'](false);
+      const loader = new Loader(Hls.DefaultConfig);
+      const url = 'https://example.org/live.ts';
+      const context = { type: 'media-fragment', url, frag: { url } } as FragmentLoaderContext;
+      loader.load(context, {} as LoaderConfiguration, {
+        onProgress: (_stats, _ctx, data) => structuredClone(data, { transfer: [data as ArrayBuffer] }),
+        onSuccess: vi.fn(), onError: vi.fn(), onTimeout: vi.fn(),
+      });
+      const [ctx, , callbacks] = load.mock.calls[0] as Parameters<typeof loader.load>;
+      const chunk = new Uint8Array([1, 2, 3]).buffer;
+      callbacks.onProgress!(loader.stats, ctx, chunk, null);
+      expect(chunk.byteLength).toBe(0);
+      callbacks.onSuccess({ url, data: new ArrayBuffer(0) }, loader.stats, ctx, null);
+      expect(capture).toHaveBeenCalledWith(context.frag, new Uint8Array([1, 2, 3]).buffer, true);
+    } finally {
+      load.mockRestore();
+      capture.mockRestore();
+      engine.destroy();
+    }
   });
 
   it('reserves forward buffer for standalone recordings only', () => {
