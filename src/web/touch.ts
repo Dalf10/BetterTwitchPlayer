@@ -17,6 +17,11 @@ export function enhanceControls(shadow: ShadowRoot, engine: Pick<HlsDvrEngine, "
     :host(.mini) .btp-controls-bar,:host(.mini) .btp-chat-layer {display:none}
     .btp-icon-btn .seek-icon {display:none}
     .touch-lock,:host(.mini) .touch-lock {display:none}
+    .rotate-btn {position:absolute;z-index:8;top:calc(10px + var(--player-top,0px));
+      right:calc(max(8px,env(safe-area-inset-right)) + 66px);width:44px;height:26px;padding:0;
+      display:grid;place-items:center;background:#0006;color:white;border:0;border-radius:18px}
+    .rotate-btn::after {content:"";position:absolute;inset:-9px 0}
+    .rotate-btn[hidden],.btp-idle .rotate-btn,.locked .rotate-btn {display:none}
     .touch-feedback {position:absolute;top:24%;left:50%;transform:translateX(-50%);pointer-events:none;
       z-index:9;background:#080812c9;padding:5px 12px;border-radius:20px;font-weight:bold}
     @media (pointer:coarse), (max-width:680px) {

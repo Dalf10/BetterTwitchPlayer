@@ -2802,3 +2802,9 @@ body.btp-web-theater:not(.btp-web-fullscreen) .btp-main:has(#conversation[hidden
   body.btp-web-theater:not(.btp-web-fullscreen) #conversation:not([hidden]) {
     width:clamp(260px,24vw,360px);flex:none;height:100dvh;margin:0;border-radius:0;order:0}
 }
+
+/* Landscape on phones without an orientation lock (iOS): turn the fullscreen stage */
+body.btp-rotated #btp-stage.btp-web-fullscreen {inset:0 auto auto 100vw!important;width:100vh;width:100dvh;height:100vw;
+  transform:rotate(90deg);transform-origin:0 0}
+body.btp-rotated #btp-player-mount {--player-top:0px;width:auto;
+  inset:0 env(safe-area-inset-bottom) 0 env(safe-area-inset-top)}

@@ -12,6 +12,7 @@ import { ChatComposer } from './chat-composer';
 import { fetchProfiles, fetchBadges } from './twitch-client';
 import { trackPlayback, loadChannelAvatar, showProfile, preferredChannels, favorites, clearWatchTime } from './personal';
 import { setupShell, actionIcon, byId, button, appendMessage, showOnline, showRecommended, type View } from './shell';
+import { OrientationControl } from './orientation';
 import { enhanceControls } from './touch';
 import { ChatHistorySync } from '../content/chat-history';
 import { applyThirdPartyEmotes, buildEmoteMap } from '../content/emote-parser';
@@ -439,6 +440,7 @@ class BetterTwitchWebApp {
   private toastTimer: number | null = null;
   private drawerCloseTimer: number | null = null;
   private isCssFullscreen = false;
+  private orientation?: OrientationControl;
   private recentTargets: RecentTarget[] = loadRecentTargets();
 
   private readonly drawerEls = getDrawerElements();
@@ -3071,6 +3073,8 @@ class BetterTwitchWebApp {
     this.ui = ui;
     enhanceControls(this.playerMountEl.shadowRoot!, engine, videoElement,
       () => this.navigateToRoute({kind:'none'}));
+    this.orientation ??= new OrientationControl(this.stageEl,active => this.ui?.setCssFullscreen(active));
+    this.orientation.attach(this.playerMountEl.shadowRoot!);
     this.engine = engine;
     this.audioProcessor = audioProcessor;
     this.chatHistory = chatHistory;
