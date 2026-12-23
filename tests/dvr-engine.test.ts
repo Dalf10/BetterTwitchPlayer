@@ -381,6 +381,15 @@ describe('resolveSeekTarget', () => {
     });
   });
 
+  it('reserves forward buffer for standalone recordings only', () => {
+    const settings = { ...DEFAULT_SETTINGS, bufferProfile: 'ultra-low' as const };
+    expect(buildHlsSessionConfig('vod-dvr', settings, 0, true)).toMatchObject({
+      maxBufferLength: 30, maxMaxBufferLength: 60, backBufferLength: 30,
+      progressive: canStreamProgressively(),
+    });
+    expect(buildHlsSessionConfig('vod-dvr', settings, 0).maxMaxBufferLength).toBe(16);
+  });
+
   it('builds valid hls.js configs across all profiles and modes without config validation errors', () => {
     for (const bufferProfile of ['ultra-low', 'balanced', 'smooth'] as const) {
       for (const mode of ['live', 'local-dvr', 'vod-dvr'] as const) {

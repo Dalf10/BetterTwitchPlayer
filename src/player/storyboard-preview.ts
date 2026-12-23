@@ -1,4 +1,5 @@
 import Hls from 'hls.js';
+import { getHlsWorkerPath } from './hls-worker';
 import { toProxiedMediaUrl } from '../platform/bridge';
 import { createMediaProxyLoader } from './hls-proxy-loader';
 import type { TimelinePreviewFrame, TimelineState } from '../shared/types';
@@ -748,6 +749,7 @@ export class VodFrameScrubber {
 
     const hls = new Hls({
       enableWorker: true,
+      workerPath: getHlsWorkerPath(),
       autoStartLoad: false,
       lowLatencyMode: false,
       ...(toProxiedMediaUrl(this.variantUrl) === this.variantUrl

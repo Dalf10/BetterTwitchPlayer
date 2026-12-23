@@ -43,6 +43,15 @@ export const PLAYER_STYLES = `
   line-height: 1.4;
 }
 
+.btp-root.btp-overlay-controls {
+  background: transparent;
+}
+
+.btp-root.btp-overlay-controls * {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 .btp-root.btp-fullscreen {
   width: 100%;
   height: 100%;

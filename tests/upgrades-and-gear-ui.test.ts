@@ -315,6 +315,110 @@ describe('Upgrades: Performance, Audio, Ad-Swap, VOD Chat Sync, Gear UI & PiP', 
     expect(sanitizeSettings({ volumeBoost: 0.2 }).volumeBoost).toBe(1);
   });
 
+  it('previews volume, boost and all five chat ranges without replacing the input during a drag', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    let settings = { ...DEFAULT_SETTINGS };
+    const onBoostPreview = vi.fn();
+    const onVolumeChange = vi.fn();
+    const onSettingsPatch = vi.fn((patch: Partial<typeof settings>) => {
+      settings = { ...settings, ...patch };
+      ui.updateSettings(settings);
+    });
+    const ui = new PlayerUI(host, makeCallbacks({ onBoostPreview, onVolumeChange, onSettingsPatch }), settings, true);
+    const shadow = host.lastElementChild!.shadowRoot!;
+    const slide = (input: HTMLInputElement, values: number[]) => {
+      for (const value of values) {
+        input.value = String(value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        expect(input.isConnected).toBe(true);
+        expect(input.valueAsNumber).toBe(value);
+      }
+    };
+    const volume = shadow.querySelector<HTMLInputElement>('.btp-volume-slider')!;
+    slide(volume, [0.2, 0.6, 0.35]);
+    expect(ui.getVideoElement().volume).toBe(0.35);
+    expect(onVolumeChange).not.toHaveBeenCalled();
+    volume.dispatchEvent(new Event('change'));
+    expect(onVolumeChange).toHaveBeenCalledWith(0.35);
+
+    shadow.querySelector<HTMLButtonElement>('[aria-label="Impostazioni"]')!.click();
+    shadow.querySelectorAll<HTMLButtonElement>('.btp-gear-row')[2].click();
+    const boost = shadow.querySelector<HTMLInputElement>('.btp-form-range')!;
+    slide(boost, [140, 250, 180]);
+    expect(onBoostPreview.mock.calls.flat()).toEqual([1.4, 2.5, 1.8]);
+    expect(boost.parentElement!.textContent).toContain('180%');
+    expect(onSettingsPatch).not.toHaveBeenCalled();
+    boost.dispatchEvent(new Event('change'));
+    expect(onSettingsPatch).toHaveBeenCalledWith({ volumeBoost: 1.8 });
+    expect(boost.isConnected).toBe(true);
+    shadow.querySelector<HTMLButtonElement>('.btp-gear-back-btn')!.click();
+    shadow.querySelectorAll<HTMLButtonElement>('.btp-gear-row')[3].click();
+    const ranges = shadow.querySelectorAll<HTMLInputElement>('.btp-form-range');
+    expect(ranges).toHaveLength(5);
+    const keys = ['chatOverlayOpacity', 'chatOverlayFontSize', 'chatOverlayHeight',
+      'chatOverlayMaxMessages', 'chatOverlayFadeSeconds'];
+    ranges.forEach((range, i) => {
+      slide(range, [Number(range.min), Number(range.max)]);
+      expect(onSettingsPatch).toHaveBeenCalledTimes(i + 1);
+      range.dispatchEvent(new Event('change'));
+      expect(onSettingsPatch).toHaveBeenLastCalledWith({ [keys[i]]: i === 0 ? 0.9 : Number(range.max) });
+      expect(range.isConnected).toBe(true);
+    });
+    ui.destroy();
+  });
+
+  it('scrubs in the PiP window, ignores other pointers and seeks once on release', async () => {
+    const host = document.createElement('div');
+    const frame = document.createElement('iframe');
+    document.body.append(host, frame);
+    const onSeekEpoch = vi.fn();
+    const ui = new PlayerUI(host, makeCallbacks({ onSeekEpoch }), DEFAULT_SETTINGS, true);
+    const body = frame.contentDocument!.body;
+    ui.mountIntoExternalContainer(body);
+    const slider = body.querySelector<HTMLElement>('.btp-timeline')!;
+    const track = slider.querySelector<HTMLElement>('.btp-timeline-track')!;
+    vi.spyOn(track, 'getBoundingClientRect').mockReturnValue({ left: 10, width: 200 } as DOMRect);
+    const pointer = (type: string, clientX: number, pointerId = 1) =>
+      slider.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, clientX }), { pointerId }));
+    pointer('pointerdown', 30);
+    pointer('pointermove', 160);
+    pointer('pointerup', 50, 2);
+    expect(slider.getAttribute('aria-valuenow')).toBe('75');
+    expect(onSeekEpoch).not.toHaveBeenCalled();
+    pointer('pointerup', 160);
+    await Promise.resolve();
+    slider.dispatchEvent(new MouseEvent('click', { detail: 1, clientX: 160 }));
+    expect(onSeekEpoch).toHaveBeenCalledTimes(1);
+    pointer('pointerdown', 30);
+    pointer('pointercancel', 0);
+    expect(onSeekEpoch).toHaveBeenCalledTimes(1);
+    ui.destroy();
+  });
+
+  it('keeps the extension video outside the controls shadow tree across PiP transitions', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const ui = new PlayerUI(host, makeCallbacks({}), { ...DEFAULT_SETTINGS }, true);
+    const video = ui.getVideoElement();
+    const controls = host.lastElementChild!.shadowRoot!;
+    expect(controls.querySelector('.btp-overlay-controls')).not.toBeNull();
+    ui.setAdSwapActive(true);
+    expect(controls.querySelector('.btp-adswap-toast.btp-visible')).not.toBeNull();
+    ui.setAdSwapActive(false);
+    expect(controls.querySelector('slot')).toBeNull();
+    expect(video.assignedSlot).toBeNull();
+    const pip = document.createElement('div');
+    ui.mountIntoExternalContainer(pip);
+    expect(pip.querySelector('video')).toBe(video);
+    ui.mountIntoExternalContainer(null);
+    expect(video.parentElement).toBe(host);
+    expect(controls.querySelector('.btp-overlay-controls')).not.toBeNull();
+    ui.destroy();
+    expect(host.childElementCount).toBe(0);
+    host.remove();
+  });
+
   it('renders minimalist player bar with unified gear menu and persistent PiP external mounting', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);

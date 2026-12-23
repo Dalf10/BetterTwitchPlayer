@@ -34,6 +34,7 @@ export interface PlayerUICallbacks {
   onStatsToggle: (showStats: boolean) => void;
   onPipToggle?: () => void;
   onSettingsPatch?: (partial: Partial<PlayerSettings>) => void;
+  onBoostPreview?: (volumeBoost: number) => void;
   onTheaterToggle: () => void;
   onRestoreNative?: () => void;
   onCssFullscreenChange?: (active: boolean) => void;
@@ -208,6 +209,7 @@ export class PlayerUI {
   private currentRate = 1;
   private isPaused = false;
   private isStandaloneVod = false;
+  private pendingVodTimeline: TimelineState | null = null;
   private isPipActive = false;
   private isCssFullscreen = false;
   private touchOpenedIdleControls = false;
@@ -221,7 +223,8 @@ export class PlayerUI {
   constructor(
     hostElement: HTMLElement,
     callbacks: PlayerUICallbacks,
-    initialSettings: PlayerSettings
+    initialSettings: PlayerSettings,
+    separateVideo = false
   ) {
     this.hostElement = hostElement;
     this.callbacks = callbacks;
@@ -230,7 +233,13 @@ export class PlayerUI {
       this.lastActiveChatOverlayStyle = this.settings.chatOverlayStyle;
     }
 
-    this.shadow = hostElement.shadowRoot ?? hostElement.attachShadow({ mode: 'open' });
+    // Keep the extension video in the normal document tree. Only the controls
+    // need style isolation. Both layers share the fullscreen host.
+    const controlsHost = separateVideo ? document.createElement('div') : hostElement;
+    if (separateVideo) {
+      controlsHost.style.cssText = 'position:absolute;inset:0;z-index:1';
+    }
+    this.shadow = controlsHost.shadowRoot ?? controlsHost.attachShadow({ mode: 'open' });
     this.shadow.replaceChildren();
 
     const styleEl = document.createElement('style');
@@ -240,11 +249,10 @@ export class PlayerUI {
     this.rootEl = document.createElement('div');
     this.rootEl.className = 'btp-root';
 
-    // Video element in Light DOM (slotted into Shadow DOM) so browser enhancers
-    // like Opera GX RGX and PiP can detect and process the video element directly.
+    if (separateVideo) this.rootEl.classList.add('btp-overlay-controls');
     this.videoEl = document.createElement('video');
     this.videoEl.className = 'btp-video';
-    this.videoEl.setAttribute('slot', 'video');
+    if (!separateVideo) this.videoEl.setAttribute('slot', 'video');
     this.videoEl.playsInline = true;
     this.videoEl.autoplay = true;
     this.videoEl.volume = this.settings.volume;
@@ -259,6 +267,7 @@ export class PlayerUI {
     this.videoEl.style.background = '#000';
     this.videoEl.style.display = 'block';
     this.hostElement.appendChild(this.videoEl);
+    if (separateVideo) this.hostElement.appendChild(controlsHost);
 
     this.videoSlotEl = document.createElement('slot');
     this.videoSlotEl.name = 'video';
@@ -456,7 +465,10 @@ export class PlayerUI {
       if (vol > 0 && this.videoEl.muted) {
         this.videoEl.muted = false;
       }
-      this.callbacks.onVolumeChange(vol);
+      this.syncVolumeUI(vol, this.videoEl.muted);
+    });
+    this.volumeSlider.addEventListener('change', () => {
+      this.callbacks.onVolumeChange(Number(this.volumeSlider.value));
     });
 
     volumeGroup.append(this.muteBtn, this.volumeSlider);
@@ -575,7 +587,7 @@ export class PlayerUI {
     this.controlsBarEl.append(timelineHost, controlsRow);
 
     this.rootEl.append(
-      this.videoSlotEl,
+      ...(separateVideo ? [] : [this.videoSlotEl]),
       this.clickSurfaceEl,
       this.pipBannerEl,
       this.chatLayerEl,
@@ -1324,7 +1336,10 @@ export class PlayerUI {
     boostInput.addEventListener('input', () => {
       const pct = Number(boostInput.value);
       boostValue.textContent = `${pct}%`;
-      this.applyLocalSettingsPatch({ volumeBoost: pct / 100 });
+      this.callbacks.onBoostPreview?.(pct / 100);
+    });
+    boostInput.addEventListener('change', () => {
+      this.applyLocalSettingsPatch({ volumeBoost: Number(boostInput.value) / 100 });
     });
     boostRow.append(boostHeader, boostInput);
 
@@ -1428,7 +1443,7 @@ export class PlayerUI {
       initialVal: number,
       formatVal: (v: number) => string,
       ariaLabel: string,
-      onInputVal: (v: number) => void
+      patchFor: (v: number) => Partial<PlayerSettings>
     ) => {
       const row = document.createElement('label');
       row.className = 'btp-form-row';
@@ -1453,7 +1468,10 @@ export class PlayerUI {
       input.addEventListener('input', () => {
         const num = Number(input.value);
         valueSpan.textContent = formatVal(num);
-        onInputVal(num);
+        this.chatOverlay.updateSettings({ ...this.settings, ...patchFor(num) });
+      });
+      input.addEventListener('change', () => {
+        this.applyLocalSettingsPatch(patchFor(Number(input.value)));
       });
 
       row.append(header, input);
@@ -1469,7 +1487,7 @@ export class PlayerUI {
       opacityPct,
       (v) => `${v}%`,
       'Opacità chat su schermo',
-      (pct) => this.applyLocalSettingsPatch({ chatOverlayOpacity: pct / 100 })
+      (pct) => ({ chatOverlayOpacity: pct / 100 })
     );
 
     const fontSizeRow = createRangeRow(
@@ -1480,7 +1498,7 @@ export class PlayerUI {
       this.settings.chatOverlayFontSize,
       (v) => `${v}px`,
       'Dimensione testo chat',
-      (size) => this.applyLocalSettingsPatch({ chatOverlayFontSize: size })
+      (size) => ({ chatOverlayFontSize: size })
     );
 
     const heightRow = createRangeRow(
@@ -1491,7 +1509,7 @@ export class PlayerUI {
       this.settings.chatOverlayHeight,
       (v) => `${v}px`,
       'Altezza chat su schermo',
-      (height) => this.applyLocalSettingsPatch({ chatOverlayHeight: height })
+      (height) => ({ chatOverlayHeight: height })
     );
 
     const maxMsgRow = createRangeRow(
@@ -1502,7 +1520,7 @@ export class PlayerUI {
       this.settings.chatOverlayMaxMessages,
       (v) => String(v),
       'Numero massimo di messaggi visibili',
-      (count) => this.applyLocalSettingsPatch({ chatOverlayMaxMessages: count })
+      (count) => ({ chatOverlayMaxMessages: count })
     );
 
     const fadeRow = createRangeRow(
@@ -1513,7 +1531,7 @@ export class PlayerUI {
       this.settings.chatOverlayFadeSeconds,
       (v) => `${v}s`,
       'Durata dissolvenza chat',
-      (sec) => this.applyLocalSettingsPatch({ chatOverlayFadeSeconds: sec })
+      (sec) => ({ chatOverlayFadeSeconds: sec })
     );
 
     const fullscreenRow = document.createElement('label');
@@ -1627,6 +1645,11 @@ export class PlayerUI {
 
   private showControls(): void {
     this.rootEl.classList.remove('btp-idle');
+    if (this.pendingVodTimeline) {
+      const state = this.pendingVodTimeline;
+      this.pendingVodTimeline = null;
+      this.renderTimeline(state);
+    }
   }
 
   private clearIdleTimer(): void {
@@ -1846,7 +1869,7 @@ export class PlayerUI {
     if (this.destroyed) {
       return;
     }
-    this.timeline.update(state);
+    this.pendingVodTimeline = null;
 
     if (this.isPaused !== state.paused) {
       this.isPaused = state.paused;
@@ -1867,6 +1890,15 @@ export class PlayerUI {
     }
 
     this.isStandaloneVod = Boolean(state.isStandaloneVod);
+    if (this.isStandaloneVod && !state.paused && this.rootEl.classList.contains('btp-idle')) {
+      this.pendingVodTimeline = state;
+      return;
+    }
+    this.renderTimeline(state);
+  }
+
+  private renderTimeline(state: TimelineState): void {
+    this.timeline.update(state);
     const originEpochMs = state.vodStartEpochMs ?? state.timelineStartEpochMs;
     const elapsedSeconds = Math.max(0, (state.currentEpochMs - originEpochMs) / 1000);
 
@@ -1977,6 +2009,11 @@ export class PlayerUI {
     if (this.destroyed) {
       return;
     }
+    // Local edits are echoed by the controller and storage. Keep the focused
+    // control mounted when the values already match (including keyboard edits).
+    if ((Object.keys(settings) as (keyof PlayerSettings)[]).every(
+      key => settings[key] === this.settings[key]
+    )) return;
     this.settings = { ...settings };
     if (this.settings.chatOverlayStyle !== 'off') {
       this.lastActiveChatOverlayStyle = this.settings.chatOverlayStyle;
@@ -2033,5 +2070,6 @@ export class PlayerUI {
     this.rootEl.remove();
     this.videoEl.remove();
     this.shadow.replaceChildren();
+    if (this.shadow.host !== this.hostElement) this.shadow.host.remove();
   }
 }

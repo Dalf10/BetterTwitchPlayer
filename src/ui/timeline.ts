@@ -135,6 +135,7 @@ export class HybridTimeline {
   private state: TimelineState = { ...DEFAULT_TIMELINE_STATE };
   private isDragging = false;
   private activePointerId: number | null = null;
+  private dragWindow: Window | null = null;
   private suppressNextClick = false;
   private lastHoverRatio: number | null = null;
   private lastPlayheadPct = '';
@@ -332,7 +333,7 @@ export class HybridTimeline {
   }
 
   private readonly handlePointerDown = (e: PointerEvent): void => {
-    if (this.destroyed) {
+    if (this.destroyed || this.isDragging) {
       return;
     }
     if (e.button !== 0 && e.pointerType === 'mouse') {
@@ -357,13 +358,21 @@ export class HybridTimeline {
     this.applyPlayheadRatio(ratio);
     this.updateTooltipAtRatio(ratio);
 
-    window.addEventListener('pointermove', this.handleDragMove);
-    window.addEventListener('pointerup', this.handleDragEnd);
-    window.addEventListener('pointercancel', this.handleDragEnd);
+    this.dragWindow = this.rootEl.ownerDocument.defaultView ?? window;
+    this.dragWindow.addEventListener('pointermove', this.handleDragMove);
+    this.dragWindow.addEventListener('pointerup', this.handleDragEnd);
+    this.dragWindow.addEventListener('pointercancel', this.handleDragEnd);
   };
 
+  private removeDragListeners(): void {
+    this.dragWindow?.removeEventListener('pointermove', this.handleDragMove);
+    this.dragWindow?.removeEventListener('pointerup', this.handleDragEnd);
+    this.dragWindow?.removeEventListener('pointercancel', this.handleDragEnd);
+    this.dragWindow = null;
+  }
+
   private readonly handleDragMove = (e: PointerEvent): void => {
-    if (!this.isDragging || this.destroyed) {
+    if (!this.isDragging || this.destroyed || (this.activePointerId !== null && e.pointerId !== this.activePointerId)) {
       return;
     }
     const ratio = this.getRatioFromClientX(e.clientX);
@@ -372,15 +381,13 @@ export class HybridTimeline {
   };
 
   private readonly handleDragEnd = (e: PointerEvent): void => {
-    if (!this.isDragging) {
+    if (!this.isDragging || (this.activePointerId !== null && e.pointerId !== this.activePointerId)) {
       return;
     }
     this.isDragging = false;
     this.rootEl.classList.remove('btp-dragging');
 
-    window.removeEventListener('pointermove', this.handleDragMove);
-    window.removeEventListener('pointerup', this.handleDragEnd);
-    window.removeEventListener('pointercancel', this.handleDragEnd);
+    this.removeDragListeners();
 
     if (
       typeof this.rootEl.releasePointerCapture === 'function' &&
@@ -394,6 +401,11 @@ export class HybridTimeline {
     }
     this.activePointerId = null;
 
+    if (e.type === 'pointercancel') {
+      this.handlePointerLeave();
+      this.update(this.state);
+      return;
+    }
     if (this.destroyed) {
       return;
     }
@@ -401,9 +413,6 @@ export class HybridTimeline {
     const ratio = this.getRatioFromClientX(e.clientX);
     this.applyPlayheadRatio(ratio);
     this.suppressNextClick = true;
-    queueMicrotask(() => {
-      this.suppressNextClick = false;
-    });
 
     const targetEpochMs = ratioToEpochMs(ratio, this.state);
     this.onSeekEpoch(targetEpochMs);
@@ -430,7 +439,7 @@ export class HybridTimeline {
       return;
     }
     e.stopPropagation();
-    if (this.suppressNextClick) {
+    if (this.suppressNextClick && e.detail > 0) {
       this.suppressNextClick = false;
       return;
     }
@@ -503,9 +512,7 @@ export class HybridTimeline {
     this.rootEl.removeEventListener('mouseleave', this.handlePointerLeave);
     this.rootEl.removeEventListener('click', this.handleClick);
 
-    window.removeEventListener('pointermove', this.handleDragMove);
-    window.removeEventListener('pointerup', this.handleDragEnd);
-    window.removeEventListener('pointercancel', this.handleDragEnd);
+    this.removeDragListeners();
 
     this.rootEl.remove();
   }

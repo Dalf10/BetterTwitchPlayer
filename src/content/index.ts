@@ -635,6 +635,7 @@ class BetterTwitchController {
         onPipToggle: () => {
           void this.togglePersistentPip();
         },
+        onBoostPreview: volumeBoost => this.audioProcessor?.update({ volumeBoost }),
         onSettingsPatch: (partial) => {
           const merged = { ...this.settings, ...partial };
           this.settings = merged;
@@ -711,7 +712,8 @@ class BetterTwitchController {
           }
         },
       },
-      this.settings
+      this.settings,
+      true // Separate video and controls for both live streams and VODs.
     );
 
     const videoElement = ui.getVideoElement();
@@ -846,10 +848,12 @@ class BetterTwitchController {
       }
       const timelineState = this.engine.getTimelineState();
       this.ui.updateTimeline(timelineState);
-      this.chatHistory?.syncToTimeline(
-        timelineState,
-        this.settings.chatOverlayMaxMessages
-      );
+      if (!this.isStandaloneVodSession || this.settings.chatOverlayStyle !== 'off') {
+        this.chatHistory?.syncToTimeline(
+          timelineState,
+          this.settings.chatOverlayMaxMessages
+        );
+      }
       if (this.isStandaloneVodSession) {
         this.replacer?.syncSuppressedVideoTime(timelineState.currentEpochMs / 1000);
       }
@@ -879,10 +883,10 @@ class BetterTwitchController {
         ui.setError('Errore di riproduzione dello stream');
       }),
       engine.on('levels', () => {
-        ui.updateLevels(engine.getLevels(), engine.getCurrentLevel());
+        ui.updateLevels(engine.getLevels(), engine.getSelectedLevel());
       }),
       engine.on('levelSwitched', () => {
-        ui.updateLevels(engine.getLevels(), engine.getCurrentLevel());
+        ui.updateLevels(engine.getLevels(), engine.getSelectedLevel());
       }),
       engine.on('timeline', () => {
         syncTimelineAndChat();
@@ -909,16 +913,16 @@ class BetterTwitchController {
         }
         return;
       }
-      const timelineState = syncTimelineAndChat();
-      if (timelineState) {
-        if (this.isStandaloneVodSession) {
-          this.persistActiveVodProgress(false);
-        } else {
-          this.previewProvider?.captureLiveSnapshot(
-            this.ui.getVideoElement(),
-            timelineState.currentEpochMs
-          );
-        }
+      // The engine already emits timeline events every 500 ms while visible.
+      if (this.isStandaloneVodSession) {
+        this.persistActiveVodProgress(false);
+        if (document.visibilityState === 'hidden') syncTimelineAndChat(); // PiP
+      } else {
+        const timelineState = syncTimelineAndChat();
+        if (timelineState) this.previewProvider?.captureLiveSnapshot(
+          this.ui.getVideoElement(),
+          timelineState.currentEpochMs
+        );
       }
       if (this.settings.showStats) {
         this.ui.updateStats(this.engine.getStats());

@@ -2960,6 +2960,7 @@ class BetterTwitchWebApp {
         onPipToggle: () => {
           void this.togglePersistentPip();
         },
+        onBoostPreview: volumeBoost => this.audioProcessor?.update({ volumeBoost }),
         onSettingsPatch: (partial) => {
           const merged = { ...this.settings, ...partial };
           this.settings = merged;

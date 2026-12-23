@@ -9,6 +9,10 @@ const buildAll = args.has('--all');
 const buildWebOnly = args.has('--web') && !buildAll;
 const shouldBuildExtension = buildAll || !buildWebOnly;
 const shouldBuildWeb = buildAll || buildWebOnly;
+// The ESM entry provides FetchLoader but doesn't embed the transmuxer worker.
+const hlsWorkerSource = JSON.stringify(
+  fs.readFileSync(new URL(import.meta.resolve('hls.js/dist/hls.worker.js')), 'utf8')
+);
 
 // Pure Node PNG generator for valid extension & PWA icons
 function crc32(buf) {
@@ -119,6 +123,7 @@ async function buildExtension() {
     }),
     esbuild.build({
       entryPoints: [path.join(rootDir, 'src/content/index.ts')],
+      define: { __BTP_HLS_WORKER__: hlsWorkerSource },
       outfile: path.join(distDir, 'content.js'),
       bundle: true,
       format: 'iife',
@@ -172,7 +177,10 @@ async function buildWebApp() {
   await esbuild.build({
     entryPoints: [path.join(webSrcDir, 'main.ts')],
     outfile: path.join(distWebDir, 'app.js'),
-    define: { __HLS_PROXY_URL__: JSON.stringify(process.env.HLS_PROXY_URL ?? '') },
+    define: {
+      __HLS_PROXY_URL__: JSON.stringify(process.env.HLS_PROXY_URL ?? ''),
+      __BTP_HLS_WORKER__: hlsWorkerSource,
+    },
     bundle: true,
     format: 'iife',
     platform: 'browser',

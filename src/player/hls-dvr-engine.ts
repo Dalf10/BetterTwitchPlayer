@@ -1,3 +1,4 @@
+import { getHlsWorkerPath } from './hls-worker';
 import Hls, {
   type ErrorData,
   FetchLoader,
@@ -416,13 +417,15 @@ export function shouldResetPlaybackRateAtLiveEdge(
 export function buildHlsSessionConfig(
   mode: PlaybackMode,
   settings: PlayerSettings,
-  startPosition: number
+  startPosition: number,
+  standaloneVod = false
 ): Partial<HlsConfig> {
   const profile = BUFFER_PROFILES[settings.bufferProfile];
   const isLive = mode === 'live';
 
   const base: Partial<HlsConfig> = {
     enableWorker: true,
+    workerPath: getHlsWorkerPath(),
     autoStartLoad: false,
     startPosition,
     abrEwmaDefaultEstimate: 15_000_000,
@@ -458,6 +461,14 @@ export function buildHlsSessionConfig(
       : Infinity;
   }
 
+  if (standaloneVod && mode === 'vod-dvr') {
+    // Feed long VOD segments to the transmuxer in chunks as they arrive.
+    base.progressive = canStreamProgressively();
+    // Recorded segments can be fetched again. Reserve memory for upcoming video.
+    base.maxBufferLength = 30;
+    base.maxMaxBufferLength = 60;
+    base.backBufferLength = 30;
+  }
   return base;
 }
 
@@ -633,6 +644,10 @@ export class HlsDvrEngine {
   private supportedCodecs?: string;
 
   private isStandaloneVod = false;
+  private vodEvents = { waiting: 0, stalled: 0, seek: null };
+  private readonly onVideoStalled = () => {
+    if (this.isStandaloneVod) this.vodEvents.stalled++;
+  };
   private vodDurationSeconds = 0;
   private userPlaybackRate = 1;
 
@@ -686,6 +701,7 @@ export class HlsDvrEngine {
     this.emitTimeline();
   };
   private readonly onVideoWaiting = () => {
+    if (this.isStandaloneVod) this.vodEvents.waiting++;
     this.checkLiveEdgePlaybackRate();
     this.emit('loading', true);
   };
@@ -870,6 +886,7 @@ export class HlsDvrEngine {
     this.stopBackgroundPoller();
     this.ringBuffer.clear();
     this.isStandaloneVod = true;
+    this.vodEvents = { waiting: 0, stalled: 0, seek: null };
     this.vodDurationSeconds = Math.max(0, vodInfo.lengthSeconds);
     this.streamInfo = null;
     this.setAdSwapActive(false);
@@ -1385,7 +1402,7 @@ export class HlsDvrEngine {
       mode: this.mode,
       bufferProfile: this.settings.bufferProfile,
       ...readDiagnostics(this.video, this.hls, this.mode === 'live'),
-      startup: this.trace ? { ...this.trace.counts } : null,
+      startup: this.isStandaloneVod ? { ...this.vodEvents } : this.trace ? { ...this.trace.counts } : null,
       dvrSegmentsCount: dvrStats.count,
       dvrDurationSeconds: dvrStats.durationSeconds,
       dvrMemoryBytes: dvrStats.totalBytes,
@@ -1457,6 +1474,10 @@ export class HlsDvrEngine {
           b.bitrate - a.bitrate
       )
       .map(({ _codecRank: _ignored, ...rest }) => rest);
+  }
+
+  getSelectedLevel(): number {
+    return this.hls?.manualLevel ?? -1;
   }
 
   getCurrentLevel(): number {
@@ -1591,7 +1612,10 @@ export class HlsDvrEngine {
     // Startup grace period so ultra-low snap never seeks during initial buffering.
     this.lastUltraLowSnapAtMs = Date.now();
 
-    const baseConfig = buildHlsSessionConfig(mode, this.settings, startPosition);
+    const baseConfig = buildHlsSessionConfig(mode, this.settings, startPosition, this.isStandaloneVod);
+    if (this.isStandaloneVod && toProxiedMediaUrl(sourceUrl) !== sourceUrl) {
+      baseConfig.progressive = false;
+    }
     this.sessionUsesProgressiveLoader =
       Boolean(baseConfig.progressive) && canStreamProgressively();
     const config: Partial<HlsConfig> = {
@@ -3027,6 +3051,7 @@ export class HlsDvrEngine {
     this.video.addEventListener('seeked', this.onVideoSeeked);
     this.video.addEventListener('ratechange', this.onVideoRateChange);
     this.video.addEventListener('waiting', this.onVideoWaiting);
+    this.video.addEventListener('stalled', this.onVideoStalled);
     this.video.addEventListener('playing', this.onVideoPlaying);
     this.video.addEventListener('ended', this.onVideoEnded);
   }
@@ -3038,6 +3063,7 @@ export class HlsDvrEngine {
     this.video.removeEventListener('seeked', this.onVideoSeeked);
     this.video.removeEventListener('ratechange', this.onVideoRateChange);
     this.video.removeEventListener('waiting', this.onVideoWaiting);
+    this.video.removeEventListener('stalled', this.onVideoStalled);
     this.video.removeEventListener('playing', this.onVideoPlaying);
     this.video.removeEventListener('ended', this.onVideoEnded);
   }
