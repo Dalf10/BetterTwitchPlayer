@@ -2055,7 +2055,8 @@ export class HlsDvrEngine {
         if (typeof upstreamOnProgress === 'function') {
           wrappedCallbacks.onProgress = (stats, ctx, data, networkDetails) => {
             const forwardCtx = isProxied ? { ...ctx, url: originalUrl } : ctx;
-            upstreamOnProgress(stats, forwardCtx, data, networkDetails);
+            // hls.js can synchronously transfer the buffer to its worker.
+            // Copy DVR bytes before forwarding, while the buffer is attached.
             if (
               engine.mode === 'live' &&
               !engine.adSwapActive &&
@@ -2067,6 +2068,7 @@ export class HlsDvrEngine {
                 progressiveChunks.push(new Uint8Array(copied));
               }
             }
+            upstreamOnProgress(stats, forwardCtx, data, networkDetails);
           };
         }
 
